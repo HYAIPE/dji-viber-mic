@@ -15,7 +15,7 @@ Use the buttons on a first-generation DJI Mic Mini to dictate and send on Window
 | Button | Shortcut | Action |
 | --- | --- | --- |
 | Mic button | Win+H | Start dictation. Press again to stop without sending. |
-| Power button | Enter ↩ | Turn the mic off, wait for the last words, then send, insert a line break or confirm, depending on the active app. |
+| Power button | Enter | Turn the mic off, wait for the last words, then send, insert a line break or confirm, depending on the active app. |
 | No button | Say “press enter” | Windows sends, and the widget turns the mic off. Pause for a second first. |
 
 The mic button is the one with the link symbol, which DJI uses for pairing. The power button needs a [one-time setup](#power). Everything else works without it.
