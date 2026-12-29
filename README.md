@@ -1,127 +1,187 @@
-# dji-vibe-mic
+<div align="center">
 
-<img align="right" width="10%" src="Docs/Icon.png" alt="Black transmitter with a brushed silver DJI plate and a blue status light">
+# DJI VIBE MIC
 
-**English** · [简体中文](README.zh-Hans.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
+### **PRESS THE BUTTON ON YOUR MIC AND TALK**
 
-**One button. Three actions. Any app.**
+**Voice typing on Windows with a DJI Mic Mini, without reaching for the keyboard.**
 
-Use the pairing button on a first-generation DJI Mic Mini to dictate in short passages, undo an edit and send from Codex or another text field. The mic captures your voice, your desktop dictation client transcribes it, and the active app handles editing. This menu bar utility connects them.
+<br />
 
-**Independent open-source project.** No affiliation with or endorsement by DJI, OpenAI or Apple.
+![Windows 11](https://img.shields.io/badge/WINDOWS-11-111111?style=for-the-badge)
+![No driver](https://img.shields.io/badge/DRIVER-NONE-111111?style=for-the-badge)
+![No tracking](https://img.shields.io/badge/TRACKING-NONE-111111?style=for-the-badge)
+![MIT license](https://img.shields.io/badge/LICENSE-MIT-111111?style=for-the-badge)
 
-https://github.com/user-attachments/assets/f7ed695b-992d-429c-9259-68c78e8ff6af
+<br />
 
-[Install](#install) · [Set up](#setup) · [Update or uninstall](#update)
+I got tired of pressing `Win+H` every time. Now the mic does it.
 
-| Button | Shortcut | Action |
-| --- | --- | --- |
-| Single press | ⌃⌥D | Start dictation. Press again to stop. |
-| Double press | Return ↩ | Send, insert a line break or confirm, depending on the active app. |
-| Triple press | ⌘Z | Undo the editor’s last operation. |
+<br />
 
-**The first-generation transmitter and USB receiver still need hardware testing.** Try the timing in Practice, then in a blank local document. If the entire third press goes unreported, the app may interpret the first two as a double press.
+![Press the pairing button and talk, pause, then say "press enter" to send](docs/widget.png)
 
-[Mac test results](Docs/Verification.md) · [Hardware checklist](Docs/Hardware.md)
+<sub>The widget as a panel and as one line, shown with sample data</sub>
 
-<a id="install"></a>
-## Install with Homebrew
+<br />
 
-Use an Apple silicon Mac running macOS 26 or later, [Homebrew](https://brew.sh/) in its standard location, and Xcode or Command Line Tools with Swift 6.2 or later and the macOS 26 SDK or later. If the tools are missing, run `xcode-select --install` first.
+[**Start**](#-start) &nbsp;·&nbsp; [**Use it**](#-use-it) &nbsp;·&nbsp; [**Widget**](#-widget) &nbsp;·&nbsp; [**How it works**](#-how-it-works) &nbsp;·&nbsp; [**Privacy**](#-privacy) &nbsp;·&nbsp; [**Developers**](#-for-developers)
 
-```sh
-brew install --cask misakago/tap/dji-vibe-mic
-```
+</div>
 
-The [tap](https://github.com/Misakago/homebrew-tap) verifies the SHA256 digest of the tagged source, then builds and signs both components locally as your user.
+---
 
-- `/Applications/dji-vibe-mic.app` — search for `dji-vibe-mic` in Finder or Spotlight.
-- `/Library/Audio/Plug-Ins/HAL/DictationInput.driver` — the dedicated input named **听写麦克风**.
+## ✨ WHAT YOU GET
 
-macOS asks for administrator approval to write the audio plug-in. The builds are ad hoc signed and **have not been notarized by Apple**. Leave Gatekeeper enabled and run Homebrew as your regular user. The installer never restarts the audio service. If the input shows Not loaded, restart your Mac when convenient.
+| Feature | What it does |
+|---|---|
+| 🎤 **One press to talk** | The pairing button on the mic starts Windows' own voice typing in the text box you are in |
+| 🔇 **One press to stop** | The same button turns it off again. Nothing is sent, so you can read it over first |
+| 💬 **Say "press enter"** | Sends your text hands-free, and the mic turns itself off |
+| 📌 **Always on top** | A small see-through widget shows whether the mic is listening and how loud you are |
+| 🔊 **Volume stays put** | To Windows, the button is a volume key. The widget blocks that, and your keyboard's volume keys still work |
+| 🪶 **Nothing to install** | No driver, no administrator rights and no packages |
 
-To migrate a previous local build, stop dictation and use the same install command. The installer checks existing copies, including the one in `~/Applications`, and preserves preferences. If you made other copies, keep just the one in Applications. macOS may ask you to renew permissions after signing.
+---
 
-<a id="setup"></a>
-## First use
+## 🚀 START
 
-The interface follows your macOS language preference and supports English, Simplified Chinese, Japanese and Korean. In every language, the virtual input appears in audio device lists as **听写麦克风**.
+You need **Windows 11**, a **DJI Mic Mini** with its **USB receiver**, and an internet connection, which Windows needs for voice typing.
 
-1. Open **Device** and choose **Start Listening**. Take out one transmitter and leave the receiver in its case. Hold the pairing button for about two seconds, connect DJI Mic Mini in macOS Bluetooth settings, then allow Bluetooth access.
-2. In **Practice**, release the button fully between presses. Start about 0.3 seconds apart. You can also click the 3D mic without hardware. Watch the side button and action cards. Practice sends no shortcuts.
-3. Once the input shows **Ready**, **select 听写麦克风 only in your dictation client**. For example, in the ChatGPT desktop app choose that input for dictation, then set ⌃⌥D as the global shortcut to start and stop with separate presses. If your Codex client supports both settings, use the shortcut in just one client. Leave the macOS default devices alone.
-4. Grant Accessibility access, leave Practice and close the menu. Try the keyboard shortcut in a blank document before using the button. Change any mapping under **Shortcuts**. Esc cancels recording. The single press must match the global dictation shortcut.
+| Step | Do this |
+|:---:|---|
+| **1** | Plug in the receiver and turn on the mic |
+| **2** | Download or clone this repository to a folder where it can stay |
+| **3** | Run **`widget.bat`** |
+| **4** | Click into a text box, press the pairing button once and talk |
 
-Place the cursor in a text field. Press once, speak and press again. Wait for the text to appear before adding another passage. Triple-press to undo. Double-press to send only after checking the text. The editor decides how much to undo. This utility cannot see the text or tell when insertion has finished.
+The first start builds the widget from source with the C# compiler included in Windows. If you downloaded a ZIP, Windows may
+ask whether you trust the `.bat` file. It is short, so have a look inside first.
 
-<p align="center">
-  <picture><source media="(prefers-color-scheme: dark)" srcset="Docs/Screenshots/en/Menu-dark.png"><img src="Docs/Screenshots/en/Menu.png" width="236" alt="Menu bar shortcuts and controls"></picture>
-</p>
+If the widget says that Windows uses another microphone, click that line and choose **Wireless Mic Rx** as the input.
 
-<table><tr>
-<td width="33%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="Docs/Screenshots/en/Device-dark.png"><img src="Docs/Screenshots/en/Device.png" width="320" alt="Device, permissions, dictation input and updates"></picture></td>
-<td width="33%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="Docs/Screenshots/en/Shortcuts-dark.png"><img src="Docs/Screenshots/en/Shortcuts.png" width="320" alt="Shortcut mappings and timing"></picture></td>
-<td width="33%" valign="top"><picture><source media="(prefers-color-scheme: dark)" srcset="Docs/Screenshots/en/Practice-dark.png"><img src="Docs/Screenshots/en/Practice.png" width="320" alt="Three taps on the 3D transmitter highlight Undo"></picture></td>
-</tr></table>
+---
 
-These native screenshots follow your GitHub theme. They show the paused menu, settings before permissions are granted and a practice gesture. The connection state, hardware animation and Codex conversation in the film are illustrative.
+## 🎤 USE IT
 
-## Audio and privacy
+| To do this | Do this |
+|---|---|
+| **Talk** | Press the pairing button |
+| **Stop without sending** | Press it again |
+| **Send** | **Pause for a second,** then say **"press enter"** |
+| **Send by hand** | Press `Enter`, or click **enter** on the widget |
 
-- Bluetooth takes priority. While listening is enabled, the app watches the pairing button. It decodes or forwards audio only while a client reads the virtual input. Processing stops when the last client lets go. The input stays silent while paused.
-- On Bluetooth loss, the app can fall back to an authorized, matching DJI USB receiver and switch back on reconnection. Otherwise it supplies silence. The transmitter and receiver must already be paired. The app cannot change their pairing.
-- Bluetooth access is for the direct connection. Accessibility is for shortcuts. Only USB button events need Input Monitoring. Only USB audio forwarding needs this app’s Microphone permission. The dictation client has its own permissions.
-- The app never selects a new default input, output or sound effects device, or falls back to the built-in mic. Any authorized audio client can read the virtual device. Its activity flag is shared across clients and cannot identify dictation.
-- The app does not save or upload audio, read text fields or the clipboard, or record system keystrokes. Your chosen client handles transcription. Network access is limited to checking for and installing updates. Right-click **Software Update** to copy a local diagnostic summary. Nothing is sent automatically.
+However you send, the mic turns off right after it.
 
-Detected packet loss, a focus change, other keyboard or pointer activity, or a device switch cancels a pending gesture. Use one transmitter per receiver because USB HID reports may not distinguish them. See the [protocol notes](Docs/Protocol.md) and [interface review](Docs/Interface.md).
+**The pause matters.** Windows only takes "press enter" as a command when you say it on its own. Said in one go with the rest of
+your sentence, it is typed as text.
 
-<a id="update"></a>
-## Update or uninstall
+---
 
-In **Device → Software Update**, click the version to see release notes. The app automatically checks for stable releases at most once a day and backs off on failures. Check manually at any time. Click **Update** to install through Homebrew once idle. The app reopens with your settings. A healthy, unchanged driver stays in place. If it must change, the app tells you first. For a local build, [migrate to Homebrew](#install).
+## 📌 WIDGET
 
-You can also update from Terminal.
+| Action | Result |
+|---|---|
+| **Click the title** or **voice typing** | Starts or stops voice typing. The cursor stays in your text box |
+| **Click enter** | Presses `Enter` |
+| **Double-click an empty spot** | Switches between the panel and one line |
+| **Drag** | Moves it anywhere |
+| **Right-click** | Pause, "Mic off after Enter" on or off, change keys, view, glass tint, sound settings, "Start with Windows" and close |
 
-```sh
-brew upgrade --cask dji-vibe-mic
-```
+Does your app send with `Ctrl+Enter`? Choose it under **Change keys** and click **enter** to send. Saying "press enter" always
+presses the plain `Enter` key.
 
-Stop dictation and choose a different input in the dictation client. Uninstalling removes the app, login item and virtual input, keeping preferences.
+### What the colors mean
 
-```sh
-brew uninstall --cask dji-vibe-mic
-```
+| | Status | Meaning |
+|:---:|---|---|
+| <img src="docs/icons/done.svg" width="16" height="16" alt=""> | **Ready** | Voice typing is off |
+| <img src="docs/icons/working.svg" width="16" height="16" alt=""> | **Listening** | Voice typing is on. **Used by** means that another program is using the mic |
+| <img src="docs/icons/off.svg" width="16" height="16" alt=""> | **Paused** or **not sent** | You paused the widget, or it could not press the keys |
+| <img src="docs/icons/needs-you.svg" width="16" height="16" alt=""> | **Needs you** | The receiver is missing, or there is no sound at all |
 
-Use `brew uninstall --cask --zap dji-vibe-mic` to remove preferences too. macOS may continue listing the old device until the next restart.
+### When it says something else
 
-<a id="repair"></a>
-## Repair the dictation input
+| Message | What to do |
+|---|---|
+| **receiver not found** | Plug in the USB receiver. Only the first Mic Mini receiver is recognized so far |
+| **no sound, is the mic on?** | Turn on the mic, or check that it is linked to the receiver |
+| **Windows uses ...** | Click it and choose **Wireless Mic Rx** as the input |
+| **not sent: click in a text box first** | The widget itself was active. Click where the text should go |
+| **not sent: a key is held** | Let go of `Ctrl`, `Alt`, `Shift` or `Win` and try again |
+| **mic still on** | Voice typing could not be turned off after `Enter`. Press the button |
 
-| Status in Device | What to do |
-| --- | --- |
-| Ready | Check that the client has selected 听写麦克风. |
-| Silent | Check the pause state, transmitter connection and USB permissions. |
-| Not loaded or Reload pending | The plug-in is installed. Restart your Mac when convenient. No reinstall is needed. |
-| Missing, Damaged or Version mismatch | Stop dictation, run `brew reinstall --cask misakago/tap/dji-vibe-mic` and click Check Again. |
-| Unavailable | Click Check Again. If still unavailable, see [troubleshooting](Docs/Hardware.md). |
+---
 
-## Build from source
+## 🧠 HOW IT WORKS
 
-Run `./Scripts/build.sh` from the repository root. This builds both components without installing anything system-wide. To install the resulting build, run the following command.
+1. **The button.** The receiver reports the pairing button to Windows as a volume key. The widget reads it directly from the
+   receiver, holds back the volume change and presses `Win+H` for you.
+2. **The typing.** `Win+H` is Windows' voice typing. It uses your default microphone and types wherever your cursor is.
+3. **The sending.** "Press enter" is a command of Windows' voice typing. Windows presses the key, but then keeps listening.
+4. **The mic.** So the widget watches for `Enter` while voice typing is on, and presses `Win+H` once more to turn it off. This
+   takes about half a second. `Shift+Enter`, which starts a new line, leaves the mic on.
 
-```sh
-./build/Delivery.noindex/Deploy install /Applications "$(plutil -extract CFBundleShortVersionString raw Resources/Info.plist)"
-```
+---
 
-Remove a source build with `./build/Delivery.noindex/Deploy remove-source /Applications`. Manage Homebrew installations through Homebrew. Building requires neither Blender nor a separate codec download. See [testing and distribution](Docs/Distribution.md).
+## 🔒 PRIVACY
 
-Run `./Scripts/verify.sh --full` in a Git checkout on your Mac to test the app, driver and installer locally.
+The widget has no tracking, saves no sound or text, and never goes online itself. **Windows' voice typing does:** it sends your
+speech to Microsoft to turn it into text, just as when you press `Win+H` yourself.
 
-## License and credits
+- **Microphone.** The widget does not listen to it. It only asks Windows which program does, and how loud it is.
+- **Keyboard.** To block the volume key, the widget sees key presses. It acts on the volume keys, on `Enter` while voice typing
+  is on, and on the keys you press while choosing new ones. It ignores all others.
+- **Files.** `data/widget.json` holds your settings, nothing else.
 
-Original code is [MIT licensed](LICENSE). The app bundles [Google liblc3](Vendor/liblc3/UPSTREAM.txt) with its [Apache 2.0 license](Vendor/liblc3/LICENSE). The DJI plate on the icon and 3D model identifies the supported hardware. The MIT license does not cover third-party trademarks. All marks belong to their respective owners.
+---
 
-- Protocol and receiver references include [MicFlow](https://github.com/Lucas-learner/MicFlow) · [dji-mic-mini](https://github.com/josh-vincent/dji-mic-mini) · [mickey](https://github.com/shaanguan/mickey).
-- The thumb in the film was posed and rendered from [WebXR Input Profiles](https://github.com/immersive-web/webxr-input-profiles/tree/f4992299601614adbfefd398dc8e281556bb7444/packages/assets/profiles/generic-hand) ([MIT © 2019 Amazon](https://github.com/immersive-web/webxr-input-profiles/blob/f4992299601614adbfefd398dc8e281556bb7444/packages/assets/LICENSE.md)). The recreated window is based on [codex-web](https://github.com/0xcaff/codex-web).
-- The closing star field adapts Vercel’s [Spiral Galaxy](https://vgpu.sh/examples/spiral-galaxy) ([MIT © 2025 Vercel](https://github.com/vercel-labs/vgpu/blob/main/LICENSE)), inspired by [GPT‑6 Astra](https://openai.com/index/gpt-6-astra/). The stars settle on the contours of the 3D transmitter.
+## 💡 GOOD TO KNOW
+
+- **Do not double-press.** DJI may use a double press for pairing. The widget counts it as one press.
+- **The power button does nothing here.** The receiver does not report it to Windows without a special driver.
+- **"Press enter" is the English command.** If you dictate in another language, Windows may expect it in that language.
+- **Want to keep talking after sending?** Turn off **Mic off after Enter** in the menu.
+- **Voice typing stops by itself** after some silence. Press the button to go on.
+- **Programs that run as administrator** do not accept keys from the widget.
+- **While the widget is paused or closed,** the button changes the volume again.
+- **Tested with** the first DJI Mic Mini receiver (USB ID `2CA3:4011`), in VS Code.
+- **To update,** close the widget, get the new version and run `widget.bat` again. Keep your `data` folder.
+
+---
+
+## 🔧 FOR DEVELOPERS
+
+![C# and WPF](https://img.shields.io/badge/C%23_%2B_WPF-111111?style=flat-square&logo=dotnet)
+![.NET Framework 4.8](https://img.shields.io/badge/.NET_Framework_4.8-111111?style=flat-square&logo=dotnet)
+![PowerShell](https://img.shields.io/badge/PowerShell-111111?style=flat-square)
+
+| Path | Contents |
+|---|---|
+| `src/Receiver.cs` | Reads the button and tells it apart from real volume keys |
+| `src/Keys.cs` | Shortcuts, sending them, and the keyboard hook |
+| `src/Mic.cs` | Which microphone is used, by which program, and how loud it is |
+| `src/Stop.cs` | Decides when to turn the mic off after `Enter` |
+| `src/Widget.cs` | The window, the menu and the settings |
+| `src/build.ps1` | Builds the widget, or the tests |
+| `test/Tests.cs` | The tests. They need no microphone |
+
+- Run the tests with `powershell -ExecutionPolicy Bypass -File src/build.ps1 -Test`.
+- After a change, close the widget and run `widget.bat` to rebuild it.
+- To try another receiver, change its USB ID in `src/Receiver.cs`.
+
+---
+
+<div align="center">
+
+## 🤝 CREDITS
+
+Forked from [Misakago/dji-vibe-mic](https://github.com/Misakago/dji-vibe-mic), where the idea and the picture of the mic come from.
+<br />
+The look comes from [LLM Meter](https://github.com/HYAIPE/llm-meter).
+
+Released under the [MIT License](LICENSE). Not affiliated with DJI or Microsoft.
+
+### **FORK IT. CHANGE IT. MAKE IT YOURS.**
+
+</div>
