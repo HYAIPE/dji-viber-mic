@@ -24,6 +24,9 @@ static class Tests
         if (args.Length == 2 && args[0] == "shots") { Shots(args[1]); return 0; }
         DoublePress();
         StopAfterEnter();
+        WaitBeforeEnter();
+        StatusPackets();
+        PowerPresses();
         ReceiverButton();
         VolumeKeys();
         Shortcuts();
@@ -63,6 +66,77 @@ static class Tests
         Check(Stop.Wait(delegate { return time < 600; }, delegate { return "a key is held"; }, sleep) == "", "stopped by itself while a key was held");
         time = 0;
         Check(Stop.Wait(on, delegate { return "a key is held"; }, sleep) == "a key is held" && time < 3000, "gives up when a key stays held");
+    }
+
+    // Times are those of a real stop: listening ends about 200 ms after the press.
+    static void WaitBeforeEnter()
+    {
+        int time = 0;
+        Action<int> sleep = delegate(int ms) { time += ms; };
+        Func<bool> stops = delegate { return time < 200; };
+        Func<string> fine = delegate { return null; };
+        Check(Send.Wait(stops, fine, sleep) == null && time >= 1200 && time < 1400, "Enter comes a second after the end, at " + time);
+        time = 0;
+        Check(Send.Wait(delegate { return true; }, fine, sleep) == "still listening" && time <= 2100, "gives up when listening goes on");
+        foreach (int at in new[] { 0, 80, 600, 1160 })
+        {
+            time = 0;
+            Check(Send.Wait(stops, delegate { return time >= at ? "window changed" : null; }, sleep) == "window changed", "a problem after " + at + " ms");
+        }
+        time = 0;
+        Check(Send.Wait(delegate { return time < 200 || time > 700; }, fine, sleep) == "listening again", "never while listening again");
+    }
+
+    static byte[] Bytes(string hex) { return Enumerable.Range(0, hex.Length / 2).Select(i => Convert.ToByte(hex.Substring(i * 2, 2), 16)).ToArray(); }
+
+    static void StatusPackets()
+    {
+        // Recorded from a receiver with two transmitters, noise cancelling off.
+        var real = Bytes("557604a65a020000005b03036600030000000020002106000000000000000000000000000000000000000000030000001e00000002010000001a902400000000000000000000000000000000000000000000000002020000001a9024000000000000000000000000000000000000000000000000067e");
+        var found = new List<byte[]>();
+        var packets = new Packets();
+        packets.Add(real, real.Length, found.Add);
+        Check(found.Count == 1, "a real packet");
+        var noise = Status.Noise(found[0]);
+        Check(noise != null && noise.Count == 2 && !noise[1] && !noise[2], "both transmitters, noise cancelling off");
+        found[0][41 + 32 + 7] |= 1;
+        noise = Status.Noise(found[0]);
+        Check(!noise[1] && noise[2], "noise cancelling on for the second one");
+        found[0][3] = 5;
+        Check(Status.Noise(found[0]) == null && Status.Noise(new byte[3]) == null, "packets about something else");
+
+        found.Clear();
+        var stream = new byte[] { 0x55, 1, 2, 0x55 }.Concat(real).Concat(new byte[] { 9, 0x55 }).Concat(real).ToArray();
+        foreach (var b in stream) packets.Add(new[] { b }, 1, found.Add);
+        Check(found.Count == 2, "byte by byte with junk in between, found " + found.Count);
+        found.Clear();
+        var broken = (byte[])real.Clone();
+        broken[60] ^= 1;
+        new Packets().Add(broken, broken.Length, found.Add);
+        Check(found.Count == 0, "a damaged packet does not count");
+        // The same command as dji-mic-mo makes it: number 300, noise cancelling on.
+        Check(Packets.Command(300, 0x38, 1).SequenceEqual(Bytes("551604fc025a2c01405b0102ffff000038000101368a")), "the command for noise cancelling");
+    }
+
+    // The order of things is that of a recording with two transmitters.
+    static void PowerPresses()
+    {
+        var p = new Presses();
+        Func<int, bool, bool, bool?> see = delegate(int time, bool one, bool two) { return p.See(new Dictionary<int, bool> { { 1, one }, { 2, two } }, time); };
+        Check(p.See(new Dictionary<int, bool>(), 0) == null, "no transmitter");
+        Check(p.See(new Dictionary<int, bool> { { 1, false } }, 1000) == null, "a transmitter that is turned on is not a press");
+        Check(see(2000, false, true) == null, "nor is a second one, even with another setting");
+        see(2100, false, false); see(4000, false, false);
+        Check(see(5000, true, true) == false, "a press");
+        Check(see(5050, true, false) == null && see(5100, false, false) == null, "putting it back is not a press");
+        Check(see(6000, false, false) == null, "nothing happened");
+        Check(see(7000, true, true) == false && see(7100, false, false) == null, "the next press");
+        Check(see(9000, true, false) == false && see(9100, false, false) == null, "a press that shows on one transmitter first");
+        p = new Presses();
+        see(0, true, true);
+        Check(see(1000, false, false) == true && see(1100, true, true) == null, "a press when noise cancelling is on");
+        Check(see(3000, false, false) == true && see(3500, false, false) == null && see(4600, false, false) == null, "it cannot be put back");
+        Check(see(6000, true, true) == false, "and the button still works");
     }
 
     static void ReceiverButton()
@@ -150,7 +224,7 @@ static class Tests
         Directory.CreateDirectory(folder);
         Action<string, Action<Widget>> shot = delegate(string name, Action<Widget> set)
         {
-            var w = new Widget { Attached = true };
+            var w = new Widget { Attached = true, PowerReady = true };
             set(w);
             Save(w.Picture(), Path.Combine(folder, name + ".png"));
         };
@@ -159,6 +233,8 @@ static class Tests
         shot("listening", delegate(Widget w) { w.Sound = speaking; });
         shot("sent", delegate(Widget w) { w.Done = 1; });
         shot("entered", delegate(Widget w) { w.Done = 1; w.Sound = new MicState { Present = true, Listener = "voice typing", Peak = 0.004 }; });
+        shot("sending", delegate(Widget w) { w.Sending = true; });
+        shot("no-power", delegate(Widget w) { w.PowerReady = false; w.Sound = speaking; });
         shot("not-sent", delegate(Widget w) { w.Message = "not sent: window changed"; });
         shot("unplugged", delegate(Widget w) { w.Attached = false; });
         shot("other-mic", delegate(Widget w) { w.Sound = new MicState { Present = true, Other = "Voicemeeter Out B1 (VB-Audio Voicemeeter VAIO)" }; });

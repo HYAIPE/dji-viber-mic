@@ -2,7 +2,7 @@
 # With -Test it builds and runs the tests instead.
 param([switch]$Test)
 $ErrorActionPreference = 'Stop'
-$names = 'Receiver.cs', 'Keys.cs', 'Mic.cs', 'Stop.cs', 'Widget.cs'
+$names = 'Receiver.cs', 'Keys.cs', 'Mic.cs', 'Power.cs', 'Driver.cs', 'Send.cs', 'Stop.cs', 'Widget.cs'
 $root = Split-Path $PSScriptRoot
 $exe = Join-Path $root 'DJI Vibe Mic.exe'
 $sources = @($names | ForEach-Object { Join-Path $PSScriptRoot $_ })

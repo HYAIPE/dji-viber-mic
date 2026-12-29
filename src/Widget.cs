@@ -1,5 +1,5 @@
 // Always-on-top glass widget for a DJI mic. A press of its pairing button starts voice typing, another one turns it off.
-// Enter turns it off too, also when Windows presses it because you said "press enter".
+// The power button presses Enter, once its driver is set up. Enter turns voice typing off too, also when Windows presses it because you said "press enter".
 // Built by build.ps1 with the C# 5 compiler included in Windows. The look is that of github.com/HYAIPE/llm-meter.
 using System;
 using System.Collections.Generic;
@@ -36,13 +36,17 @@ class Widget : Window
     readonly KeyboardHook hook;
     readonly Receiver receiver;
     readonly Mic mic = new Mic();
+    readonly PowerButton power = new PowerButton(Now);
     readonly Shortcut[] shortcuts = Defaults.Select(Shortcut.Parse).ToArray();
     volatile bool paused, stopping, stopAfterEnter = true;
+    volatile bool sending, stay; // stay: do not send after all
     bool hookFailed;
 
     // What the widget shows. Set directly by the tests.
     internal bool Attached;
     internal MicState Sound = new MicState { Present = true };
+    internal bool PowerReady;        // the power button can be read
+    internal bool Sending;           // waiting for the last words before Enter
     internal int Done = -1;          // the row that was just carried out
     internal string Message;         // why nothing was sent
     DateTime doneUntil, messageUntil, silentSince = DateTime.MaxValue;
@@ -59,16 +63,24 @@ class Widget : Window
     IntPtr handle, before;
 
     [STAThread]
-    static void Main()
+    static int Main(string[] args)
     {
+        if (args.Length == 1 && (args[0] == "--add-power-button" || args[0] == "--remove-power-button"))
+        {
+            // Started by the menu, with administrator rights.
+            string problem = args[0] == "--add-power-button" ? Driver.Install() : Driver.Remove();
+            if (problem != null) MessageBox.Show(problem, AppName);
+            return problem == null ? 0 : 1;
+        }
         bool first;
         using (new Mutex(true, "DjiVibeMic", out first))
         {
-            if (!first) return;
+            if (!first) return 0;
             var widget = new Widget();
             widget.Listen();
             new Application().Run(widget);
         }
+        return 0;
     }
 
     internal Widget()
@@ -105,11 +117,15 @@ class Widget : Window
     void Listen()
     {
         guard.SetActive(!paused);
+        power.Paused = paused;
         hookFailed = !hook.Start();
         receiver.Pressed = delegate { if (!paused) Press(); };
         receiver.Changed = delegate { Show(delegate { Attached = receiver.Attached; }); };
         hook.Enter = AfterEnter;
+        power.Pressed = SendNow;
+        power.Changed = delegate { Show(delegate { PowerReady = power.Ready; }); };
         receiver.Start();
+        power.Start();
         mic.Start();
 
         SourceInitialized += delegate { StayOutOfTheWay(); };
@@ -127,12 +143,34 @@ class Widget : Window
     // The button. Called on the receiver's thread.
     void Press()
     {
-        if (!stopping) Do(0); // when it is about to be turned off, another press would turn it on again
+        if (sending) stay = true;
+        else if (!stopping) Do(0); // when it is about to be turned off, another press would turn it on again
+    }
+
+    // The power button. Called on the thread that reads it, which must go on quickly.
+    void SendNow()
+    {
+        if (paused || sending || stopping) return;
+        if (mic.State.Listener != "voice typing") { Do(1); return; }
+        stay = false;
+        sending = true;
+        Show(delegate { Sending = true; });
+        ThreadPool.QueueUserWorkItem(delegate
+        {
+            var target = Target.Current();
+            string problem = Shortcut.Problem();
+            if (problem == null && !shortcuts[0].Send()) problem = "Windows refused it"; // turns voice typing off
+            problem = problem ?? Send.Wait(delegate { return mic.State.Listener == "voice typing"; }, delegate { return stay ? "stopped" : target.Left ? "window changed" : null; }, Thread.Sleep);
+            sending = false;
+            Show(delegate { Sending = false; });
+            if (problem == null) Do(1); else Say("not sent: " + problem);
+        });
     }
 
     // Called on the hook's thread.
     void AfterEnter()
     {
+        if (sending) { stay = true; return; } // sent by hand in the meantime
         if (!stopAfterEnter || paused || stopping || mic.State.Listener != "voice typing") return;
         stopping = true;
         Flash(1);
@@ -231,6 +269,7 @@ class Widget : Window
         if (Message != null) return Message;
         if (Sound.Listener != null && Silent && Sound.Other == null) { color = Red; return "no sound, is the mic on?"; }
         color = Blue;
+        if (Sending) return "sending\u2026";
         if (Sound.Listener == "voice typing") return "listening";
         if (Sound.Listener != null) return "used by " + Sound.Listener;
         color = Green;
@@ -297,13 +336,13 @@ class Widget : Window
     UIElement Row(int i)
     {
         bool say = i == 1 && shortcuts[0].ToString() == Defaults[0] && shortcuts[1].ToString() == Defaults[1]; // a command of Windows' voice typing
-        string how = i == 0 ? "mic button" : say ? "pause, say \"press enter\"" : "click here";
+        string how = i == 0 ? "mic button" : PowerReady ? "power button" : say ? "pause, say \"press enter\"" : "click here";
         var row = new DockPanel
         {
             Width = 222, Margin = new Thickness(0, 4, 0, 0), Tag = i, Background = Brushes.Transparent, Cursor = Cursors.Hand, HorizontalAlignment = HorizontalAlignment.Left,
             ToolTip = "Click to press " + shortcuts[i] + ". Right-click to change the keys",
         };
-        var right = Text(how, FontWeights.Normal, Done == i ? Green : say && Sound.Listener == "voice typing" ? Blue : White(195));
+        var right = Text(how, FontWeights.Normal, Done == i ? Green : say && !PowerReady && Sound.Listener == "voice typing" ? Blue : White(195));
         DockPanel.SetDock(right, Dock.Right);
         row.Children.Add(right);
         row.Children.Add(Text(shortcuts[i].Meaning, FontWeights.Normal, Done == i ? Green : Brushes.White));
@@ -466,10 +505,12 @@ class Widget : Window
         var pause = add(menu, "Pause", delegate
         {
             paused = !paused;
-            guard.SetActive(!paused); // while paused, the button is a normal volume key again
+            guard.SetActive(!paused); // while paused, the buttons do what they normally do
+            power.Paused = paused;
             SaveSettings();
             Draw();
         });
+        var button = add(menu, "Power button presses Enter", TogglePower);
         var stop = add(menu, "Mic off after Enter", delegate { stopAfterEnter = !stopAfterEnter; SaveSettings(); });
         var change = add(menu, "Change keys", null);
         for (int i = 0; i < Actions.Length; i++) { int n = i; add(change, Actions[n], delegate { Dispatcher.BeginInvoke(new Action(delegate { Change(n); })); }); }
@@ -487,6 +528,8 @@ class Widget : Window
         {
             pause.IsChecked = paused;
             stop.IsChecked = stopAfterEnter;
+            button.IsChecked = PowerReady;
+            button.IsEnabled = Attached;
             startup.IsChecked = File.Exists(StartupLink);
             for (int i = 0; i < 2; i++) ((MenuItem)view.Items[i]).IsChecked = View == i;
             for (int i = 0; i < Tints.Length; i++) ((MenuItem)glass.Items[i]).IsChecked = tintLevel == i;
@@ -496,6 +539,24 @@ class Widget : Window
         };
         menu.Closed += delegate { if (GetForegroundWindow() == handle && before != IntPtr.Zero) SetForegroundWindow(before); };
         return menu;
+    }
+
+    // Windows needs a driver to read the power button. It is one of its own, so nothing is downloaded.
+    void TogglePower()
+    {
+        string text = PowerReady
+            ? "This removes the driver for the power button again. The button then only switches noise cancelling.\n\nWindows will ask for permission."
+            : "A short press of the mic's power button will press Enter. Noise cancelling stays as it is.\n\nFor this, Windows needs a driver for the receiver's status channel. The widget sets up WinUSB, "
+              + "which is made by Microsoft and comes with Windows. The sound and the mic button are not touched.\n\nWindows will ask for permission.";
+        if (MessageBox.Show(text, AppName, MessageBoxButton.OKCancel) != MessageBoxResult.OK) return;
+        var start = new ProcessStartInfo(Assembly.GetExecutingAssembly().Location, PowerReady ? "--remove-power-button" : "--add-power-button") { Verb = "runas" };
+        power.Closed = true; // Windows cannot remove a driver that is in use
+        ThreadPool.QueueUserWorkItem(delegate
+        {
+            try { using (var p = Process.Start(start)) p.WaitForExit(); }
+            catch (System.ComponentModel.Win32Exception) { /* the answer was no */ }
+            power.Closed = false;
+        });
     }
 
     void SetView(int next)
