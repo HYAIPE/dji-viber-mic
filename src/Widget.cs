@@ -38,8 +38,8 @@ class Widget : Window
     readonly Mic mic = new Mic();
     readonly PowerButton power = new PowerButton(Now);
     readonly Shortcut[] shortcuts = Defaults.Select(Shortcut.Parse).ToArray();
-    volatile bool paused, stopping, stopAfterEnter = true;
-    volatile bool sending, stay; // stay: do not send after all
+    volatile bool paused, sending, stopping, stopAfterEnter = true;
+    volatile string stay; // why not to send after all, "" when it has been sent already
     bool hookFailed;
 
     // What the widget shows. Set directly by the tests.
@@ -140,10 +140,10 @@ class Widget : Window
         Every(2, StayOnTop);
     }
 
-    // The button. Called on the receiver's thread.
+    // The mic button. Called on the receiver's thread.
     void Press()
     {
-        if (sending) stay = true;
+        if (sending) stay = "stopped";
         else if (!stopping) Do(0); // when it is about to be turned off, another press would turn it on again
     }
 
@@ -151,49 +151,62 @@ class Widget : Window
     void SendNow()
     {
         if (paused || sending || stopping) return;
-        if (mic.State.Listener != "voice typing") { Do(1); return; }
-        stay = false;
+        bool on = mic.VoiceTyping;
+        int rest = Send.Rest(on, mic.SinceVoice);
+        if (rest == 0) { Do(1); return; }
+        // Right after the mic button, voice typing is already ending, and the keys would turn it on again.
+        bool ending = Now() - Interlocked.Read(ref toggled) < 450;
+        stay = null;
         sending = true;
         Show(delegate { Sending = true; });
         ThreadPool.QueueUserWorkItem(delegate
         {
             var target = Target.Current();
-            string problem = Shortcut.Problem();
-            if (problem == null && !shortcuts[0].Send()) problem = "Windows refused it"; // turns voice typing off
-            problem = problem ?? Send.Wait(delegate { return mic.State.Listener == "voice typing"; }, delegate { return stay ? "stopped" : target.Left ? "window changed" : null; }, Thread.Sleep);
+            Func<bool> listening = delegate { return mic.VoiceTyping; };
+            Func<string> changed = delegate { return stay ?? (target.Left ? "window changed" : null); };
+            string problem = on && !ending ? Send.Pause(listening, delegate { return mic.SinceLoud; }, changed, Thread.Sleep) : null;
+            string held = Shortcut.Problem();
+            // The mic goes off in any case, but it may have stopped by itself.
+            if (on && !ending && held == null && listening() && !Toggle()) held = Refused;
+            problem = problem ?? held ?? Send.Wait(rest, listening, changed, Thread.Sleep);
             sending = false;
             Show(delegate { Sending = false; });
-            if (problem == null) Do(1); else Say("not sent: " + problem);
+            if (problem == null) Do(1); else if (problem != "") Say("not sent: " + problem);
         });
     }
 
-    // Called on the hook's thread.
+    // Enter was pressed, by hand, by voice typing or by the widget. Called on the hook's thread, among others.
     void AfterEnter()
     {
-        if (sending) { stay = true; return; } // sent by hand in the meantime
-        if (!stopAfterEnter || paused || stopping || mic.State.Listener != "voice typing") return;
+        if (sending) { stay = ""; return; } // sent by hand in the meantime
+        if (!stopAfterEnter || paused || stopping || !mic.VoiceTyping) return;
         stopping = true;
         Flash(1);
         ThreadPool.QueueUserWorkItem(delegate
         {
-            string problem = Stop.Wait(delegate { return mic.State.Listener == "voice typing"; }, Shortcut.Problem, Thread.Sleep);
-            if (problem == null && !shortcuts[0].Send()) problem = "Windows refused it";
+            string problem = Stop.Wait(delegate { return mic.VoiceTyping; }, Shortcut.Problem, Thread.Sleep);
+            if (problem == null && !Toggle()) problem = Refused;
             stopping = false;
             if (!string.IsNullOrEmpty(problem)) Say("mic still on: " + problem);
         });
     }
 
-    bool Do(int i)
+    const string Refused = "Windows refused it";
+    long toggled = -10000; // when voice typing was last turned on or off
+
+    bool Toggle()
+    {
+        Interlocked.Exchange(ref toggled, Now());
+        return shortcuts[0].Send();
+    }
+
+    void Do(int i)
     {
         string problem = Shortcut.Problem();
-        if (problem == null && !shortcuts[i].Send()) problem = "Windows refused it";
-        if (problem != null) Say("not sent: " + problem);
-        else
-        {
-            Flash(i);
-            if (i == 1) AfterEnter(); // the hook leaves out our own keys
-        }
-        return problem == null;
+        if (problem == null && !(i == 0 ? Toggle() : shortcuts[i].Send())) problem = Refused;
+        if (problem != null) { Say("not sent: " + problem); return; }
+        Flash(i);
+        if (i == 1) AfterEnter(); // the hook leaves out our own keys
     }
 
     void Show(Action change) { Dispatcher.BeginInvoke(DispatcherPriority.Render, new Action(delegate { change(); Draw(); })); }
@@ -432,7 +445,7 @@ class Widget : Window
     void Open(string address)
     {
         try { Process.Start(address); }
-        catch (Exception e) { MessageBox.Show("Could not open it.\n" + e.Message, AppName); }
+        catch (Exception e) { MessageBox.Show(this, "Could not open it.\n" + e.Message, AppName); }
     }
 
     // ---- Choosing keys ----
@@ -542,20 +555,20 @@ class Widget : Window
     }
 
     // Windows needs a driver to read the power button. It is one of its own, so nothing is downloaded.
-    void TogglePower()
+    internal void TogglePower()
     {
         string text = PowerReady
             ? "This removes the driver for the power button again. The button then only switches noise cancelling.\n\nWindows will ask for permission."
             : "A short press of the mic's power button will press Enter. Noise cancelling stays as it is.\n\nFor this, Windows needs a driver for the receiver's status channel. The widget sets up WinUSB, "
               + "which is made by Microsoft and comes with Windows. The sound and the mic button are not touched.\n\nWindows will ask for permission.";
-        if (MessageBox.Show(text, AppName, MessageBoxButton.OKCancel) != MessageBoxResult.OK) return;
+        if (MessageBox.Show(this, text, AppName, MessageBoxButton.OKCancel) != MessageBoxResult.OK) return;
         var start = new ProcessStartInfo(Assembly.GetExecutingAssembly().Location, PowerReady ? "--remove-power-button" : "--add-power-button") { Verb = "runas" };
         power.Closed = true; // Windows cannot remove a driver that is in use
         ThreadPool.QueueUserWorkItem(delegate
         {
             try { using (var p = Process.Start(start)) p.WaitForExit(); }
             catch (System.ComponentModel.Win32Exception) { /* the answer was no */ }
-            power.Closed = false;
+            finally { power.Closed = false; }
         });
     }
 
@@ -588,7 +601,7 @@ class Widget : Window
             link.WorkingDirectory = AppDomain.CurrentDomain.BaseDirectory;
             link.Save();
         }
-        catch (Exception e) { MessageBox.Show("Could not change the startup setting.\n" + e.Message, AppName); }
+        catch (Exception e) { MessageBox.Show(this, "Could not change the startup setting.\n" + e.Message, AppName); }
     }
 
     // Bottom left at first, since LLM Meter starts at the bottom right.
@@ -628,12 +641,14 @@ class Widget : Window
         try
         {
             var s = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(File.ReadAllText(SettingsFile));
-            var keys = ((System.Collections.IEnumerable)s["keys"]).Cast<string>().ToArray();
+            // Something can be missing in a file of another version.
+            Func<string, object, object> get = delegate(string name, object otherwise) { object value; return s.TryGetValue(name, out value) && value != null ? value : otherwise; };
+            var keys = ((System.Collections.IEnumerable)get("keys", Defaults)).Cast<string>().ToArray();
             for (int i = 0; i < Math.Min(keys.Length, shortcuts.Length); i++) shortcuts[i] = Shortcut.Parse(keys[i]) ?? shortcuts[i];
-            paused = (bool)s["paused"];
-            stopAfterEnter = (bool)s["stop"];
-            tintLevel = Math.Max(0, Math.Min(2, Convert.ToInt32(s["tint"])));
-            View = Math.Max(Line, Math.Min(Panel, Convert.ToInt32(s["view"])));
+            paused = (bool)get("paused", paused);
+            stopAfterEnter = (bool)get("stop", stopAfterEnter);
+            tintLevel = Math.Max(0, Math.Min(2, Convert.ToInt32(get("tint", tintLevel))));
+            View = Math.Max(Line, Math.Min(Panel, Convert.ToInt32(get("view", View))));
             anchorRight = (bool)s["right"];
             anchorBottom = (bool)s["bottom"];
             anchorY = Convert.ToDouble(s["top"]);

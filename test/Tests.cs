@@ -25,8 +25,10 @@ static class Tests
         DoublePress();
         StopAfterEnter();
         WaitBeforeEnter();
+        PauseBeforeStop();
         StatusPackets();
         PowerPresses();
+        OldSettings();
         ReceiverButton();
         VolumeKeys();
         Shortcuts();
@@ -75,16 +77,52 @@ static class Tests
         Action<int> sleep = delegate(int ms) { time += ms; };
         Func<bool> stops = delegate { return time < 200; };
         Func<string> fine = delegate { return null; };
-        Check(Send.Wait(stops, fine, sleep) == null && time >= 1200 && time < 1400, "Enter comes a second after the end, at " + time);
+        Check(Send.Wait(Send.Settle, stops, fine, sleep) == null && time >= 1200 && time < 1400, "Enter comes a second after the end, at " + time);
         time = 0;
-        Check(Send.Wait(delegate { return true; }, fine, sleep) == "still listening" && time <= 2100, "gives up when listening goes on");
+        Check(Send.Wait(Send.Settle, delegate { return true; }, fine, sleep) == "still listening" && time <= 2100, "gives up when listening goes on");
         foreach (int at in new[] { 0, 80, 600, 1160 })
         {
             time = 0;
-            Check(Send.Wait(stops, delegate { return time >= at ? "window changed" : null; }, sleep) == "window changed", "a problem after " + at + " ms");
+            Check(Send.Wait(Send.Settle, stops, delegate { return time >= at ? "window changed" : null; }, sleep) == "window changed", "a problem after " + at + " ms");
         }
         time = 0;
-        Check(Send.Wait(delegate { return time < 200 || time > 700; }, fine, sleep) == "listening again", "never while listening again");
+        Check(Send.Wait(Send.Settle, delegate { return time < 200 || time > 700; }, fine, sleep) == "listening again", "never while listening again");
+        // The mic button first, then the power button: the last words may still be on their way.
+        Check(Send.Rest(true, 0) == 1000 && Send.Rest(false, 300) == 700 && Send.Rest(false, 1000) == 0 && Send.Rest(false, 5000000) == 0, "only waits for what is left");
+        time = 0;
+        Check(Send.Wait(700, delegate { return false; }, fine, sleep) == null && time >= 700 && time < 800, "and then presses Enter, at " + time);
+    }
+
+    static void PauseBeforeStop()
+    {
+        int time = 0;
+        Action<int> sleep = delegate(int ms) { time += ms; };
+        Func<bool> on = delegate { return true; };
+        Func<string> fine = delegate { return null; };
+        Check(Send.Pause(on, delegate { return 100 + time; }, fine, sleep) == null && time >= 900 && time < 1000, "tapped 0.1 seconds after the last word, at " + time);
+        time = 0;
+        Check(Send.Pause(on, delegate { return 3000; }, fine, sleep) == null && time == 0, "no wait when it has been quiet for long");
+        Check(Send.Pause(on, delegate { return time < 800 ? 0 : time - 800; }, fine, sleep) == null && time >= 1800 && time < 1900, "still talking for a moment, at " + time);
+        time = 0;
+        Check(Send.Pause(on, delegate { return 0; }, fine, sleep) == null && time >= 2500 && time < 2600, "a noisy room, at " + time);
+        time = 0;
+        Check(Send.Pause(delegate { return time < 200; }, delegate { return 0; }, fine, sleep) == null && time < 300, "voice typing stopped by itself");
+        time = 0;
+        Check(Send.Pause(on, delegate { return 0; }, delegate { return time >= 400 ? "stopped" : null; }, sleep) == "stopped" && time < 500, "the mic button in the meantime");
+    }
+
+    static void OldSettings()
+    {
+        string folder = Environment.GetEnvironmentVariable("DJI_VIBE_MIC_DATA");
+        Directory.CreateDirectory(folder);
+        try
+        {
+            File.WriteAllText(Path.Combine(folder, "widget.json"), "{\"command\":true,\"view\":0}");
+            Check(new Widget().View == 0, "settings of another version still count");
+            File.WriteAllText(Path.Combine(folder, "widget.json"), "{broken");
+            Check(new Widget().View == 1, "a broken file means the defaults");
+        }
+        finally { Directory.Delete(folder, true); }
     }
 
     static byte[] Bytes(string hex) { return Enumerable.Range(0, hex.Length / 2).Select(i => Convert.ToByte(hex.Substring(i * 2, 2), 16)).ToArray(); }
@@ -237,7 +275,7 @@ static class Tests
         shot("no-power", delegate(Widget w) { w.PowerReady = false; w.Sound = speaking; });
         shot("not-sent", delegate(Widget w) { w.Message = "not sent: window changed"; });
         shot("unplugged", delegate(Widget w) { w.Attached = false; });
-        shot("other-mic", delegate(Widget w) { w.Sound = new MicState { Present = true, Other = "Voicemeeter Out B1 (VB-Audio Voicemeeter VAIO)" }; });
+        shot("other-mic", delegate(Widget w) { w.Sound = new MicState { Present = true, Other = "Headset Microphone (USB Audio Device)" }; });
         shot("line-ready", delegate(Widget w) { w.View = 0; });
         shot("line-listening", delegate(Widget w) { w.View = 0; w.Sound = speaking; });
     }

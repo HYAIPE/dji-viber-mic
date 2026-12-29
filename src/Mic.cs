@@ -19,6 +19,14 @@ class Mic
     const int Old = 1000000;
     volatile MicState state = new MicState();
     public MicState State { get { return state; } }
+    public bool VoiceTyping { get { return state.Listener == "voice typing"; } }
+    // Milliseconds since voice typing was last seen listening.
+    public long SinceVoice { get { return Watch.ElapsedMilliseconds - Interlocked.Read(ref lastVoice); } }
+    static readonly Stopwatch Watch = Stopwatch.StartNew();
+    long lastVoice = -Old, lastLoud = -Old;
+    // Milliseconds since something was heard that is as loud as speech.
+    public long SinceLoud { get { return Watch.ElapsedMilliseconds - Interlocked.Read(ref lastLoud); } }
+    const double Loud = 0.04;
 
     public void Start()
     {
@@ -50,7 +58,9 @@ class Mic
                     listener = mic == null ? null : ListenerOf(mic);
                     if (listener == null && other != null) listener = ListenerOf(standard);
                 }
+                if (listener == "voice typing") Interlocked.Exchange(ref lastVoice, Watch.ElapsedMilliseconds);
                 state = new MicState { Present = mic != null, Other = other, Listener = listener, Peak = listener == null || mic == null ? 0 : PeakOf(mic) };
+                if (state.Peak > Loud) Interlocked.Exchange(ref lastLoud, Watch.ElapsedMilliseconds);
             }
             catch (Exception) { state = new MicState(); devicesAge = listenerAge = Old; Thread.Sleep(1000); } // unplugged at the wrong moment
             // The level only has to move while something listens.

@@ -4,6 +4,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -48,7 +49,7 @@ static class Driver
             if (!SetupDiGetDeviceInstallParams(set, ref device, ref options)) return Error("read the options");
             options.Flags |= 0x10000; // DI_ENUMSINGLEINF
             options.FlagsEx |= 0x800; // DI_FLAGSEX_ALLOWEXCLUDEDDRVS
-            options.Path = Environment.ExpandEnvironmentVariables(@"%WINDIR%\INF\winusb.inf");
+            options.Path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), @"INF\winusb.inf");
             if (!SetupDiSetDeviceInstallParams(set, ref device, ref options)) return Error("set the options");
             if (!SetupDiBuildDriverInfoList(set, ref device, 1)) return Error("list the drivers");
             var driver = new DriverInfo { Size = Marshal.SizeOf(typeof(DriverInfo)) };
@@ -78,12 +79,13 @@ static class Driver
         if (id == null) return "The receiver was not found.";
         int code = Run("/remove-device \"" + id + "\"");
         Run("/scan-devices");
+        if (code == 3010) return "Removed. Restart Windows to finish.";
         return code == 0 ? null : "Windows could not remove it (error " + code + ").";
     }
 
     static int Run(string arguments)
     {
-        using (var p = Process.Start(new ProcessStartInfo(Environment.ExpandEnvironmentVariables(@"%WINDIR%\System32\pnputil.exe"), arguments) { UseShellExecute = false, CreateNoWindow = true }))
+        using (var p = Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "pnputil.exe"), arguments) { UseShellExecute = false, CreateNoWindow = true }))
         {
             p.WaitForExit();
             return p.ExitCode;

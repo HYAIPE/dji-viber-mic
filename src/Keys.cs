@@ -67,8 +67,6 @@ class Shortcut
                 case "Enter": return "enter";
                 case "Ctrl+Enter": return "send";
                 case "Shift+Enter": return "new line";
-                case "Ctrl+Z": return "undo";
-                case "Ctrl+Backspace": return "delete word";
                 case "Esc": return "escape";
                 default: return "shortcut";
             }
@@ -90,12 +88,14 @@ class Shortcut
         return SendInput(events.Length, events, Marshal.SizeOf(typeof(Input))) == events.Length;
     }
 
+    static readonly int Own = System.Diagnostics.Process.GetCurrentProcess().Id;
+
     // Why keys should not be sent right now, or null.
     public static string Problem()
     {
         int process;
         GetWindowThreadProcessId(GetForegroundWindow(), out process);
-        if (process == System.Diagnostics.Process.GetCurrentProcess().Id) return "click in a text box first";
+        if (process == Own) return "click in a text box first";
         // A held Ctrl would turn Win+H into something else.
         return new[] { 0x10, 0x11, 0x12, 0x5B, 0x5C }.Any(key => GetAsyncKeyState(key) < 0) ? "a key is held" : null;
     }
