@@ -86,7 +86,7 @@ static class Driver
                 if (value != null && !named) return Binding.Other;
             }
             string service = device.GetValue("Service") as string, driver = device.GetValue("Driver") as string;
-            if (service == null && driver == null) return Binding.Unbound;
+            if (device.GetValue("Service") == null && device.GetValue("Driver") == null) return Binding.Unbound;
             if (!string.Equals(service, "WinUSB", StringComparison.OrdinalIgnoreCase) || driver == null || !named) return Binding.Other;
             using (var software = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Class\" + driver))
                 return software != null && string.Equals(software.GetValue("InfPath") as string, "winusb.inf", StringComparison.OrdinalIgnoreCase) ? Binding.Ours : Binding.Other;

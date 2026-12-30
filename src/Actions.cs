@@ -68,7 +68,7 @@ partial class Widget
             if (sending) { Cancel(); return; }
             if (intent.Confirm(Now()))
             {
-                if (armedGeneration == generation && target.Matches(armedTarget)) BeginSend(target);
+                if (armedGeneration == generation && target.Matches(armedTarget)) BeginSend(target, true);
                 else Say("window changed");
                 return;
             }
@@ -96,10 +96,12 @@ partial class Widget
     bool SendNow()
     {
         var target = Target.Current();
+        int atEvent = Volatile.Read(ref generation);
         try { if (Driver.Device() == null) return false; }
         catch (Exception) { Say("check receiver connection"); return false; }
         lock (actions)
         {
+            if (atEvent != generation) return false;
             if (intent.Armed && WindowsDictation && (!mic.State.Present || mic.State.Other != null ||
                 (!listeningAtArm && mic.LastVoice == voiceAtArm)))
             { Say("check Windows voice typing"); return false; }
@@ -107,12 +109,12 @@ partial class Widget
                 armedGeneration != generation || target.Left || !target.Matches(armedTarget) || !target.Permitted(allowedApps) ||
                 !intent.Power(Now(), confirmPower)) return false;
             if (confirmPower) Say("mic button to confirm");
-            else BeginSend(target);
+            else BeginSend(target, true);
             return true;
         }
     }
 
-    void BeginSend(Target target)
+    void BeginSend(Target target, bool physical)
     {
         if (!FocusAvailable) { Say("focus monitor unavailable"); return; }
         if (paused || sending || stopping || !target.Permitted(allowedApps)) return;
@@ -127,7 +129,13 @@ partial class Widget
         Show(delegate { Sending = true; });
         ThreadPool.QueueUserWorkItem(delegate
         {
-            Func<string> changed = delegate { return token != Volatile.Read(ref generation) || paused ? "cancelled" : target.Left ? "window changed" : null; };
+            Func<string> changed = delegate
+            {
+                if (token != Volatile.Read(ref generation) || paused || hookFailed) return "cancelled";
+                if (physical && (!receiver.Attached || !power.Ready || power.Closed)) return "receiver changed";
+                if (physical && windows && (!mic.State.Present || mic.State.Other != null)) return "mic changed";
+                return target.Left ? "window changed" : null;
+            };
             Func<bool> listening = delegate { return windows && mic.VoiceTyping; };
             try
             {
@@ -186,7 +194,7 @@ partial class Widget
         {
             if (paused || stopping || hookFailed) return;
             if (sending) { Cancel(); return; }
-            if (i == 0) Dictate(target); else BeginSend(target);
+            if (i == 0) Dictate(target); else BeginSend(target, false);
         }
     }
 }
