@@ -35,6 +35,7 @@ static class Tests
         Shortcuts();
         SentKeys();
         IntentAndRecovery();
+        SubmissionSequence();
         foreach (string reason in new[] { "paused", "window changed", "target closed", "receiver disconnected", "hook unavailable" })
         {
             bool injected = false;
@@ -268,6 +269,25 @@ static class Tests
             Check(events.All(e => e.Extra == Shortcut.Tag), "own events are tagged");
             Check(string.Join(" ", events.Select(e => e.Key.ToString("X2") + ((e.Flags & 2) == 0 ? "+" : "-"))) == pair[1], pair[0] + " event order");
         }
+    }
+
+    static void SubmissionSequence()
+    {
+        foreach (int changeAt in new[] { 0, 160, 400, 800, 1400, 3000 })
+        {
+            int time = 0, toggles = 0, enters = 0;
+            bool listening = true;
+            Func<string> problem = delegate { return time >= changeAt ? "focus changed" : null; };
+            string reason = Send.Sequence(true, false, 1000, delegate { return listening; }, delegate { return time + 600; },
+                problem, delegate { return Send.Inject(problem, delegate { toggles++; listening = false; return true; }); },
+                delegate { return Send.Inject(problem, delegate { enters++; return true; }); }, delegate(int step) { time += step; });
+            Check(enters == (changeAt > 1400 ? 1 : 0) && toggles == (changeAt > 400 ? 1 : 0) &&
+                (reason == null) == (enters == 1), "focus change across submission at " + changeAt);
+        }
+        var ctrl = Shortcut.Parse("Ctrl+Enter").Events();
+        Check(Shortcut.Releases(ctrl, 0).Length == 0 && Shortcut.Releases(ctrl, 1).Single().Key == 0xA2 &&
+            Shortcut.Releases(ctrl, 3).Single().Key == 0xA2 && Shortcut.Releases(ctrl, 2).All(k => (k.Flags & 2) != 0),
+            "partial injection releases only keys left down");
     }
 
     static void IntentAndRecovery()

@@ -21,6 +21,7 @@ class Mic
     public MicState State { get { return state; } }
     public bool VoiceTyping { get { return state.Listener == "voice typing"; } }
     // Milliseconds since voice typing was last seen listening.
+    public long LastVoice { get { return Interlocked.Read(ref lastVoice); } }
     public long SinceVoice { get { return Watch.ElapsedMilliseconds - Interlocked.Read(ref lastVoice); } }
     static readonly Stopwatch Watch = Stopwatch.StartNew();
     long lastVoice = -Old, lastLoud = -Old;

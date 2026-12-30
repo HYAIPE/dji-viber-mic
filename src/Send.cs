@@ -11,7 +11,12 @@ static class Send
     // In a noisy room it does not wait for ever. Returns why nothing should be sent, or null.
     public static string Pause(Func<bool> listening, Func<long> sinceLoud, Func<string> problem, Action<int> sleep)
     {
-        for (int t = 0; t < Patience && listening() && sinceLoud() < Quiet && problem() == null; t += Step) sleep(Step);
+        for (int t = 0; t < Patience && listening() && sinceLoud() < Quiet; t += Step)
+        {
+            string reason = problem();
+            if (reason != null) return reason;
+            sleep(Step);
+        }
         return problem();
     }
 
@@ -21,6 +26,14 @@ static class Send
         string reason = problem();
         if (reason != null) return reason;
         return inject() ? null : "Windows refused it";
+    }
+
+    internal static string Sequence(bool on, bool ending, int rest, Func<bool> listening, Func<long> sinceLoud,
+        Func<string> problem, Func<string> guardedStop, Func<string> guardedSend, Action<int> sleep)
+    {
+        string reason = on && !ending ? Pause(listening, sinceLoud, problem, sleep) : problem();
+        if (reason == null && on && !ending && listening()) reason = guardedStop();
+        return reason ?? Wait(rest, listening, problem, sleep) ?? guardedSend();
     }
 
     // How much of that is still to come.

@@ -10,7 +10,9 @@ partial class Widget
     int generation, armedGeneration;
     bool confirmPower = true;
     string[] allowedApps = new string[0];
-    long toggled = -10000;
+    long toggled = -10000, voiceAtArm;
+    bool listeningAtArm;
+    bool WindowsDictation { get { return shortcuts[0].ToString() == Defaults[0]; } }
     const string Refused = "Windows refused it";
 
     delegate void FocusEvent(IntPtr hook, uint kind, IntPtr window, int objectId, int child, uint thread, uint time);
@@ -77,10 +79,14 @@ partial class Widget
     void Dictate(Target target)
     {
         Cancel();
+        long seen = mic.LastVoice;
+        bool listening = mic.VoiceTyping;
         if (!target.Valid || Shortcut.Problem() != null || target.Left || !Toggle()) { Say("dictation shortcut unavailable"); return; }
         Flash(0);
         if (target.Permitted(allowedApps))
         {
+            voiceAtArm = seen;
+            listeningAtArm = listening;
             armedTarget = target;
             armedGeneration = generation;
             intent.Arm(Now());
@@ -94,6 +100,9 @@ partial class Widget
         catch (Exception) { Say("check receiver connection"); return false; }
         lock (actions)
         {
+            if (intent.Armed && WindowsDictation && (!mic.State.Present || mic.State.Other != null ||
+                (!listeningAtArm && mic.LastVoice == voiceAtArm)))
+            { Say("check Windows voice typing"); return false; }
             if (paused || hookFailed || sending || stopping || !receiver.Attached || !power.Ready ||
                 armedGeneration != generation || target.Left || !target.Matches(armedTarget) || !target.Permitted(allowedApps) ||
                 !intent.Power(Now(), confirmPower)) return false;
@@ -109,8 +118,9 @@ partial class Widget
         if (paused || sending || stopping || !target.Permitted(allowedApps)) return;
         Cancel();
         int token = generation;
-        bool on = mic.VoiceTyping;
-        int rest = Send.Rest(on, mic.SinceVoice);
+        bool windows = WindowsDictation;
+        bool on = windows && mic.VoiceTyping;
+        int rest = windows ? Send.Rest(on, mic.SinceVoice) : 0;
         bool ending = Now() - Interlocked.Read(ref toggled) < 450;
         pendingTarget = target;
         sending = true;
@@ -118,24 +128,21 @@ partial class Widget
         ThreadPool.QueueUserWorkItem(delegate
         {
             Func<string> changed = delegate { return token != Volatile.Read(ref generation) || paused ? "cancelled" : target.Left ? "window changed" : null; };
-            Func<bool> listening = delegate { return mic.VoiceTyping; };
+            Func<bool> listening = delegate { return windows && mic.VoiceTyping; };
             try
             {
-                string reason = on && !ending ? Send.Pause(listening, delegate { return mic.SinceLoud; }, changed, Thread.Sleep) : changed();
-                if (reason == null && on && !ending)
+                Func<string> guardedStop = delegate
                 {
-                    lock (actions)
-                    {
-                        reason = Shortcut.Problem() ?? changed();
-                        if (reason == null && listening() && !Toggle()) reason = Refused;
-                    }
-                }
-                reason = reason ?? Send.Wait(rest, listening, changed, Thread.Sleep);
-                lock (actions)
+                    lock (actions) return Send.Inject(delegate { return Shortcut.Problem() ?? changed(); },
+                        delegate { return !listening() || Toggle(); });
+                };
+                Func<string> guardedSend = delegate
                 {
-                    reason = reason ?? Send.Inject(delegate { return Shortcut.Problem() ?? changed(); }, shortcuts[1].Send);
-                    if (reason == null) Flash(1); else Say("not sent: " + reason);
-                }
+                    lock (actions) return Send.Inject(delegate { return Shortcut.Problem() ?? changed(); }, shortcuts[1].Send);
+                };
+                string reason = Send.Sequence(on, ending, rest, listening, delegate { return mic.SinceLoud; },
+                    changed, guardedStop, guardedSend, Thread.Sleep);
+                if (reason == null) Flash(1); else Say("not sent: " + reason);
             }
             catch (Exception) { Say("shortcut unavailable"); }
             finally { lock (actions) { sending = false; pendingTarget = null; Show(delegate { Sending = false; }); } }
@@ -146,7 +153,7 @@ partial class Widget
     void AfterEnter()
     {
         int token = Interlocked.Increment(ref generation);
-        if (!FocusAvailable || sending || !stopAfterEnter || paused || !mic.VoiceTyping) return;
+        if (!FocusAvailable || !WindowsDictation || sending || !stopAfterEnter || paused || !mic.VoiceTyping) return;
         var target = Target.Current();
         ThreadPool.QueueUserWorkItem(delegate
         {

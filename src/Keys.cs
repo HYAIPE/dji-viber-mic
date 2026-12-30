@@ -79,7 +79,24 @@ class Shortcut
     public bool Send()
     {
         var events = Events();
-        return SendInput(events.Length, events, Marshal.SizeOf(typeof(Input))) == events.Length;
+        int size = Marshal.SizeOf(typeof(Input));
+        int inserted = SendInput(events.Length, events, size);
+        if (inserted == events.Length) return true;
+        var releases = Releases(events, inserted);
+        if (releases.Length > 0) SendInput(releases.Length, releases, size);
+        return false;
+    }
+
+    internal static Input[] Releases(Input[] events, int inserted)
+    {
+        var held = new List<Input>();
+        foreach (var e in events.Take(inserted))
+        {
+            if ((e.Flags & 2) == 0) held.Add(e);
+            else held.RemoveAll(key => key.Key == e.Key);
+        }
+        held.Reverse();
+        return held.Select(e => Event(e.Key, true)).ToArray();
     }
 
     internal Input[] Events()
