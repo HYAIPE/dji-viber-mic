@@ -1,6 +1,7 @@
 // Reads the button from the DJI USB receiver. The receiver reports it as a volume key of a "consumer control" device.
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
 
@@ -51,7 +52,7 @@ class Receiver
     {
         var report = new byte[64];
         var usages = new ushort[16];
-        bool down = false;
+        var down = new int[0];
         var once = new Once();
         int size;
         while (ReadFile(device, report, report.Length, out size, IntPtr.Zero))
@@ -59,19 +60,21 @@ class Receiver
             long now = clock();
             int count = usages.Length;
             if (HidP_GetUsages(0, ConsumerPage, 0, usages, ref count, parsed, report, size) != 0x110000) continue;
-            bool pressed = IsButton(usages, count);
-            if (pressed == down) continue;
-            down = pressed;
-            guard.Button(pressed, now); // first, because the volume key may already be waiting for this
+            var keys = Keys(usages, count);
+            if (keys.SequenceEqual(down)) continue;
+            bool pressed = down.Length == 0;
+            down = keys;
+            guard.Button(keys, now); // first, because the volume keys are on their way to the hook
             if (pressed && once.Allow(now)) Pressed();
         }
     }
 
     // Some receivers report volume up, some volume down, some both. Together they are one button.
-    internal static bool IsButton(ushort[] usages, int count)
+    // Returns the volume keys that Windows makes of them, none when the button is up.
+    internal static int[] Keys(ushort[] usages, int count)
     {
-        for (int i = 0; i < count; i++) if (usages[i] == VolumeUp || usages[i] == VolumeDown) return true;
-        return false;
+        var on = usages.Take(count);
+        return new[] { on.Contains(VolumeUp) ? 0xAF : 0, on.Contains(VolumeDown) ? 0xAE : 0 }.Where(key => key != 0).ToArray();
     }
 
     static IntPtr Open(out IntPtr parsed)
@@ -155,17 +158,26 @@ class VolumeGuard
     const int Near = 35;
     readonly object gate = new object();
     readonly HashSet<int> swallowed = new HashSet<int>();
+    readonly HashSet<int> due = new HashSet<int>(); // reported by the receiver, not seen as a key yet
     readonly Func<long> clock;
-    bool active, down, available;
+    int[] down = new int[0];
+    bool active;
     long lastEdge;
     public VolumeGuard(Func<long> clock) { this.clock = clock; }
     public void SetActive(bool value)
     {
-        lock (gate) { active = value; down = available = false; swallowed.Clear(); }
+        lock (gate) { active = value; down = new int[0]; due.Clear(); swallowed.Clear(); }
     }
-    public void Button(bool pressed, long now)
+    // Takes the volume keys that the receiver holds down now.
+    public void Button(int[] keys, long now)
     {
-        lock (gate) { down = pressed; if (pressed) available = true; lastEdge = now; }
+        lock (gate)
+        {
+            if (down.Length == 0) due.Clear(); // a new press, so forget keys that never came
+            due.UnionWith(keys.Except(down));
+            down = keys;
+            lastEdge = now;
+        }
     }
 
     // A low-level hook has no device identifier. Pass ambiguous or early events immediately.
@@ -175,9 +187,8 @@ class VolumeGuard
         {
             if (!keyDown) return swallowed.Remove(key);
             if (!active) return false;
-            if (down && swallowed.Contains(key)) return true;
-            if (!available || clock() - lastEdge > Near) return false;
-            available = false;
+            if (down.Contains(key) && swallowed.Contains(key)) return true;
+            if (clock() - lastEdge > Near || !due.Remove(key)) return false;
             swallowed.Add(key);
             return true;
         }

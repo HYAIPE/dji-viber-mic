@@ -59,6 +59,9 @@ partial class Widget
         }
     }
 
+    // Whether a tap of the mic button would send right now.
+    bool AwaitingConfirmation() { lock (actions) return intent.Live(Now()) && intent.Confirming; }
+
     void Press()
     {
         var target = Target.Current();
@@ -108,7 +111,7 @@ partial class Widget
             if (paused || hookFailed || sending || stopping || !receiver.Attached || !power.Ready ||
                 armedGeneration != generation || target.Left || !target.Matches(armedTarget) || !target.Permitted(allowedApps) ||
                 !intent.Power(Now(), confirmPower)) return false;
-            if (confirmPower) Say("mic button to confirm");
+            if (confirmPower) Show(delegate { Confirming = AwaitingConfirmation(); });
             else BeginSend(target, true);
             return true;
         }

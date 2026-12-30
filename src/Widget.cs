@@ -48,6 +48,8 @@ partial class Widget : Window
     internal MicState Sound = new MicState { Present = true };
     internal bool PowerReady;        // the power button can be read
     internal bool Sending;           // waiting for the last words before Enter
+    internal bool Confirming;        // a tap of the mic button would send
+    internal bool SettingsBroken;    // the allowlist cannot be read, so nothing is sent
     internal int Done = -1;          // the row that was just carried out
     internal string Message;         // why nothing was sent
     DateTime doneUntil, messageUntil, silentSince = DateTime.MaxValue;
@@ -159,7 +161,9 @@ partial class Widget : Window
         CheckFocus();
         var old = Sound;
         Sound = mic.State;
-        bool redraw = old.Present != Sound.Present || old.Other != Sound.Other || old.Listener != Sound.Listener;
+        bool wasConfirming = Confirming;
+        Confirming = AwaitingConfirmation();
+        bool redraw = wasConfirming != Confirming || old.Present != Sound.Present || old.Other != Sound.Other || old.Listener != Sound.Listener;
         bool wasSilent = Silent;
         heard = Sound.Listener != null && (heard || Sound.Peak > 0);
         if (Sound.Listener == null || heard) silentSince = DateTime.MaxValue;
@@ -212,8 +216,10 @@ partial class Widget : Window
         color = Red;
         if (hookFailed) return "restart the widget";
         if (!Attached) return "receiver not found";
+        if (SettingsBroken) return "check widget.json";
         color = Yellow;
         if (paused) return "paused";
+        if (Confirming) return "mic button to confirm"; // before any message, since it must show as long as it is true
         if (Message != null) return Message;
         if (Sound.Listener != null && Silent && Sound.Other == null) { color = Red; return "no sound, is the mic on?"; }
         color = Blue;
@@ -592,14 +598,21 @@ partial class Widget : Window
 
     void LoadSettings()
     {
+        Dictionary<string, object> s = null;
         try
         {
-            var s = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(File.ReadAllText(SettingsFile));
+            string json = File.Exists(SettingsFile) ? File.ReadAllText(SettingsFile) : "";
+            if (!string.IsNullOrWhiteSpace(json)) s = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(json);
+        }
+        catch (Exception) { Block(); }
+        if (s == null) return; // first start, or an unreadable file: use the defaults
+        try
+        {
             // Something can be missing in a file of another version.
             Func<string, object, object> get = delegate(string name, object otherwise) { object value; return s.TryGetValue(name, out value) && value != null ? value : otherwise; };
             var apps = get("allowedApps", new string[0]) as System.Collections.IList;
             if (apps == null || apps.Cast<object>().Any(x => !(x is string) || string.IsNullOrWhiteSpace((string)x)))
-                allowedApps = new[] { "<invalid allowlist>" };
+                Block();
             else allowedApps = apps.Cast<string>().ToArray();
             confirmPower = (bool)get("confirmPower", true);
             var keys = ((System.Collections.IEnumerable)get("keys", Defaults)).Cast<string>().ToArray();
@@ -614,11 +627,15 @@ partial class Widget : Window
             anchorX = Convert.ToDouble(s["left"]);
             if (double.IsInfinity(anchorX) || double.IsInfinity(anchorY) || double.IsNaN(anchorY)) anchorX = double.NaN;
         }
-        catch (Exception) { /* first start, or an unreadable file: use the defaults */ }
+        catch (Exception) { /* a value is missing or of another type: use the defaults from there on */ }
     }
+
+    // There may be an allowlist in the file, so do not send as if there were none.
+    void Block() { SettingsBroken = true; allowedApps = new[] { "<unreadable>" }; }
 
     void SaveSettings()
     {
+        if (SettingsBroken) return; // do not overwrite what the user has to repair
         // Wait for layout, so a size change has settled before its position is stored.
         Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(delegate
         {

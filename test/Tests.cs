@@ -10,6 +10,7 @@ using System.Threading;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 
 static class Tests
 {
@@ -45,6 +46,8 @@ static class Tests
             Check(Send.Inject(delegate { return reason; }, delegate { injected = true; return true; }) == reason && !injected, "final validation: " + reason);
         }
         Check(Send.Inject(delegate { return null; }, delegate { return false; }) != null, "failed injection is reported");
+        ConfirmPrompt();
+        Pausing();
         LevelScale();
         Console.WriteLine(passed + " checks passed, " + failed + " failed");
         return failed == 0 ? 0 : 1;
@@ -81,7 +84,7 @@ static class Tests
         var watch = Stopwatch.StartNew();
         var guard = new VolumeGuard(delegate { return 5000 + watch.ElapsedMilliseconds; });
         guard.SetActive(true);
-        guard.Button(true, 5000); guard.Button(false, 5001);
+        guard.Button(new[] { 0xAF }, 5000); guard.Button(new int[0], 5001);
         Check(guard.Swallow(0xAF, true) && guard.Swallow(0xAF, false), "the volume key that follows such a short press");
     }
 
@@ -153,8 +156,82 @@ static class Tests
             Check(new Widget().View == 0, "settings of another version still count");
             File.WriteAllText(Path.Combine(folder, "widget.json"), "{broken");
             Check(new Widget().View == 1, "a broken file means the defaults");
+            // A missing comma, as after editing by hand. Sending to every app would be the wrong guess.
+            string typo = "{\"allowedApps\":[\"notepad\"] \"view\":0}";
+            foreach (string json in new[] { typo, "{broken", "[1]", "{\"allowedApps\":\"notepad\"}", "{\"allowedApps\":[\"\"]}" })
+            {
+                File.WriteAllText(Path.Combine(folder, "widget.json"), json);
+                var broken = new Widget();
+                Check(broken.SettingsBroken && Apps(broken).Length == 1 && Apps(broken)[0] == "<unreadable>", "nothing is sent with " + json);
+                Call(broken, "SaveSettings");
+                Pump(50);
+                Check(File.ReadAllText(Path.Combine(folder, "widget.json")) == json, "and the file is left alone: " + json);
+            }
+            File.WriteAllText(Path.Combine(folder, "widget.json"), "{\"allowedApps\":[\"notepad\"]}");
+            Check(!new Widget().SettingsBroken && Apps(new Widget()).Single() == "notepad", "a good allowlist");
+            File.WriteAllText(Path.Combine(folder, "widget.json"), "");
+            Check(!new Widget().SettingsBroken && Apps(new Widget()).Length == 0, "an empty file holds no allowlist");
+            File.Delete(Path.Combine(folder, "widget.json"));
+            Check(!new Widget().SettingsBroken && Apps(new Widget()).Length == 0, "the first start");
         }
         finally { Directory.Delete(folder, true); }
+    }
+
+    const System.Reflection.BindingFlags Hidden = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+    static object Field(Widget w, string name) { return typeof(Widget).GetField(name, Hidden).GetValue(w); }
+    static object Call(Widget w, string name) { return typeof(Widget).GetMethod(name, Hidden).Invoke(w, null); }
+    static string[] Apps(Widget w) { return (string[])Field(w, "allowedApps"); }
+
+    // Lets the widget carry out what it has queued. These widgets never listen, so no hook is installed and no key is sent.
+    static void Pump(int milliseconds)
+    {
+        var frame = new DispatcherFrame();
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(milliseconds) };
+        timer.Tick += delegate { timer.Stop(); frame.Continue = false; };
+        timer.Start();
+        Dispatcher.PushFrame(frame);
+    }
+
+    static string StatusOf(Widget w) { return (string)typeof(Widget).GetMethod("Status", Hidden).Invoke(w, new object[1]); }
+
+    // The prompt has to show exactly as long as a tap of the mic button sends.
+    static void ConfirmPrompt()
+    {
+        const string Prompt = "mic button to confirm";
+        var w = new Widget { Attached = true };
+        var intent = (SubmissionIntent)Field(w, "intent");
+        Func<long> now = delegate { return (long)typeof(Widget).GetMethod("Now", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic).Invoke(null, null); };
+        Check(StatusOf(w) != Prompt, "no prompt without a power tap");
+        intent.Arm(now()); intent.Power(now(), true);
+        Check((bool)Call(w, "AwaitingConfirmation"), "waiting for the mic button");
+        w.Confirming = true; w.Message = "something else";
+        Check(StatusOf(w) == Prompt, "no message hides the prompt");
+        w.Message = null;
+        // 3.5 seconds in: the old prompt was gone after 2.5, while a tap still sent.
+        intent.Reset(); intent.Arm(now() - 3500); intent.Power(now() - 3500, true);
+        Check((bool)Call(w, "AwaitingConfirmation"), "still asks shortly before the end");
+        intent.Reset(); intent.Arm(now() - 4001); intent.Power(now() - 4001, true);
+        Check(!(bool)Call(w, "AwaitingConfirmation") && !intent.Confirm(now()), "both end together");
+        w.Confirming = true;
+        Call(w, "Tick");
+        Check(!w.Confirming && StatusOf(w) != Prompt, "the widget takes the prompt away");
+        intent.Arm(now()); intent.Power(now(), true); Call(w, "Cancel");
+        Check(!(bool)Call(w, "AwaitingConfirmation"), "nothing to confirm after a cancel");
+    }
+
+    static void Pausing()
+    {
+        var w = new Widget { Attached = true };
+        var intent = (SubmissionIntent)Field(w, "intent");
+        intent.Arm(0);
+        int before = (int)Field(w, "generation");
+        var pause = (System.Windows.Controls.MenuItem)w.ContextMenu.Items[0];
+        pause.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.MenuItem.ClickEvent));
+        Check((bool)Field(w, "paused") && !intent.Armed && (int)Field(w, "generation") != before, "pausing drops what was waiting to be sent");
+        Check(StatusOf(w) == "paused", "and says so");
+        Pump(50); // saves into the folder of the tests
+        string folder = Environment.GetEnvironmentVariable("DJI_VIBE_MIC_DATA");
+        if (Directory.Exists(folder)) Directory.Delete(folder, true);
     }
 
     static byte[] Bytes(string hex) { return Enumerable.Range(0, hex.Length / 2).Select(i => Convert.ToByte(hex.Substring(i * 2, 2), 16)).ToArray(); }
@@ -211,15 +288,17 @@ static class Tests
 
     static void ReceiverButton()
     {
-        Check(Receiver.IsButton(new ushort[] { 0xE9, 0 }, 1), "volume up is the button");
-        Check(Receiver.IsButton(new ushort[] { 0xCD, 0xEA }, 2), "volume down is the button");
-        Check(!Receiver.IsButton(new ushort[] { 0xE2, 0xE9 }, 1), "mute is not, and old values do not count");
-        Check(!Receiver.IsButton(new ushort[] { 0xE9 }, 0), "nothing pressed");
+        Check(Receiver.Keys(new ushort[] { 0xE9, 0 }, 1).SequenceEqual(new[] { 0xAF }), "volume up is the button");
+        Check(Receiver.Keys(new ushort[] { 0xCD, 0xEA }, 2).SequenceEqual(new[] { 0xAE }), "volume down is the button");
+        Check(Receiver.Keys(new ushort[] { 0xEA, 0xE9 }, 2).SequenceEqual(new[] { 0xAF, 0xAE }), "so are both, in any order");
+        Check(Receiver.Keys(new ushort[] { 0xE2, 0xE9 }, 1).Length == 0, "mute is not, and old values do not count");
+        Check(Receiver.Keys(new ushort[] { 0xE9 }, 0).Length == 0, "nothing pressed");
     }
 
     static void VolumeKeys()
     {
         const int Up = 0xAF, Down = 0xAE;
+        int[] up = { Up }, both = { Up, Down }, none = { };
         long now = 10000;
         var watch = Stopwatch.StartNew();
         var guard = new VolumeGuard(delegate { return now + watch.ElapsedMilliseconds; });
@@ -227,30 +306,53 @@ static class Tests
         guard.SetActive(true);
 
         Check(!guard.Swallow(Up, true) && !guard.Swallow(Up, false), "a keyboard's volume key works");
-        guard.Button(true, time());
+        guard.Button(up, time());
         Check(guard.Swallow(Up, true), "key after the report");
-        guard.Button(false, time());
+        guard.Button(none, time());
         Check(guard.Swallow(Up, false), "its release");
         Check(!guard.Swallow(Up, false), "a release only once");
         now += 1000;
-        guard.Button(true, time());
+        guard.Button(up, time());
         guard.Swallow(Up, true);
         now += 600;
         Check(guard.Swallow(Up, true), "repeats while the button is held");
-        guard.Button(false, time());
+        guard.Button(none, time());
         guard.Swallow(Up, false);
         now += 1000;
         Check(!guard.Swallow(Down, true), "unattributed early key passes through");
-        guard.Button(true, time());
+        guard.Button(new[] { Down }, time());
         Check(guard.Swallow(Down, true), "first matching edge is consumed");
         Check(!guard.Swallow(Up, true), "simultaneous different volume key passes");
-        guard.Button(false, time());
+        guard.Button(none, time());
         guard.Swallow(Down, false);
+        now += 1000;
+        guard.Button(both, time());
+        Check(guard.Swallow(Up, true) && guard.Swallow(Down, true), "a receiver that reports both");
+        guard.Button(none, time());
+        Check(guard.Swallow(Up, false) && guard.Swallow(Down, false), "and lets go of both");
+        now += 1000;
+        guard.Button(up, time()); guard.Button(both, time());
+        Check(guard.Swallow(Up, true) && guard.Swallow(Down, true), "both, one report after the other");
+        guard.Button(none, time());
+        guard.Swallow(Up, false); guard.Swallow(Down, false);
+        now += 1000;
+        guard.Button(up, time());
+        Check(!guard.Swallow(Down, true) && guard.Swallow(Up, true), "a keyboard key that the receiver did not report, even when it comes first");
+        guard.Button(none, time());
+        guard.Swallow(Up, false);
+        now += 1000;
+        guard.Button(both, time()); // but neither key comes
+        guard.Button(none, time());
+        now += 1000;
+        guard.Button(up, time());
+        Check(!guard.Swallow(Down, true) && guard.Swallow(Up, true), "a key left over from an earlier press does not count");
+        guard.Button(none, time());
+        guard.Swallow(Up, false);
         now += 1000;
         var wait = Stopwatch.StartNew();
         Check(!guard.Swallow(Up, true) && wait.ElapsedMilliseconds < 150, "a keyboard's volume key is not held up for long");
         guard.SetActive(false);
-        guard.Button(true, time());
+        guard.Button(up, time());
         Check(!guard.Swallow(Up, true), "a paused widget leaves the button alone");
     }
 
