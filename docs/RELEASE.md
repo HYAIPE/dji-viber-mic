@@ -1,6 +1,6 @@
 # v1.0.0-alpha.1 review
 
-**Disposition:** local experimental candidate for maintainer review. Stable release approval requires the physical and interactive gates below. There is no release tag, signing step or automatic publication in the workflow.
+**Disposition:** experimental candidate. The source is public, without a tagged release. Stable release approval requires the physical and interactive gates below. There is no release tag, signing step or automatic publication in the workflow.
 
 ## Proposed release description
 
@@ -12,15 +12,16 @@ Tap the mic button to dictate. Tap power, then tap mic within four seconds to co
 
 - [x] Reviewed source at `a9e904e` and made incremental commits on a dedicated local branch. [Technical audit](AUDIT.md)
 - [x] Baseline built. Seventy-seven safe baseline checks passed. The original live-injection test was omitted in isolation.
-- [x] Candidate built with the native framework compiler on Windows x64 with warnings as errors. **116 hardware-free checks passed, zero failed.** Coverage includes duplicate gestures, target cancellation, partial writes, partial keyboard insertion, mixed transmitters, settings, recovery policy and delayed dictation transitions.
+- [x] Candidate built with the native framework compiler on Windows x64 with warnings as errors. **144 hardware-free checks passed, zero failed.** Coverage includes the confirmation prompt, pausing, unreadable settings, duplicate gestures, target cancellation, partial writes, partial keyboard insertion, mixed transmitters, settings, recovery policy and delayed dictation transitions.
 - [x] Verified exact receiver identifiers, current Microsoft WinUSB binding and widget GUID on a connected receiver using read-only queries.
 - [x] Reviewed MIT and BSD terms, notices, artwork provenance and independent-project wording. [Notices](../THIRD-PARTY-NOTICES.md)
 - [x] Ran local packaging, extracted the ZIP, checked the executable against the fresh build and generated the checksum sidecar.
-- [ ] Run the hosted Windows workflow after review. Its local packaging command compiles and tests, checks product version, compares archived executable bytes and produces a SHA-256 sidecar.
+- [x] Ran the hosted Windows workflow. The [first run](https://github.com/HYAIPE/dji-viber-mic/actions/runs/52666702850) passed at `c3a5803`. Check the run of the exact commit before a release. Its local packaging command compiles and tests, checks product version, compares archived executable bytes and produces a SHA-256 sidecar.
 - [ ] Complete installation and rollback on a disposable receiver interface, including prior/custom binding refusal, cancellation, interruption, replug and restart. Recheck standard audio and HID.
 - [ ] Complete single-/dual-transmitter, external NC, failure/readback, focus changes, dictation, volume collision, hub and sleep/wake cases in the [test matrix](TESTING.md).
 - [ ] Record full latency, CPU and stability measurements, and run an independent ARM64 trial before advertising ARM64.
-- [ ] Obtain explicit approval before any push to main, tag or publication.
+- [x] Maintainer approved publishing the source on main, December 29, 2026.
+- [ ] Obtain explicit approval before any tag or release.
 
 ## Local artifacts
 

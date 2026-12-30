@@ -11,4 +11,6 @@
 | Windows 11 ARM64 | Unverified. Native compiler availability, interop layout and real hardware behavior are release gates for an ARM64 support claim. |
 | Bluetooth-only, Mic Mini 2, Mic 2, Mic 3, other PIDs | Unsupported by V1. Each needs separate capability evidence. |
 
+Receiver and transmitter firmware versions have not been recorded for any configuration above, so none is claimed as supported. Include them in reports.
+
 No failed physical trial was observed in this audit. Cases without a recorded trial are pending. Use [the validation procedure](TESTING.md) and submit a [hardware report](https://github.com/HYAIPE/dji-viber-mic/issues/new?template=hardware.md).
