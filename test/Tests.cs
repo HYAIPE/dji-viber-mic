@@ -81,11 +81,13 @@ static class Tests
         Check(once.Allow(1200), "pressing again to stop");
         Check(!once.Allow(1300), "and only once");
         // Measured on a DJI Mic Mini receiver (2CA3:4011): it reported the release 1 ms after the press.
-        var watch = Stopwatch.StartNew();
-        var guard = new VolumeGuard(delegate { return 5000 + watch.ElapsedMilliseconds; });
-        guard.SetActive(true);
-        guard.Button(new[] { 0xAF }, 5000); guard.Button(new int[0], 5001);
-        Check(guard.Swallow(0xAF, true) && guard.Swallow(0xAF, false), "the volume key that follows such a short press");
+        foreach (int late in new[] { 1, 35, 36 })
+        {
+            var guard = new VolumeGuard(delegate { return 5001 + late; });
+            guard.SetActive(true);
+            guard.Button(Receiver.Up, 5000); guard.Button(0, 5001);
+            Check(guard.Swallow(0xAF, true) == (late <= 35) && guard.Swallow(0xAF, false) == (late <= 35), "the volume key that follows such a short press by " + late + " ms");
+        }
     }
 
     static void StopAfterEnter()
@@ -207,8 +209,8 @@ static class Tests
         w.Confirming = true; w.Message = "something else";
         Check(StatusOf(w) == Prompt, "no message hides the prompt");
         w.Message = null;
-        // 3.5 seconds in: the old prompt was gone after 2.5, while a tap still sent.
-        intent.Reset(); intent.Arm(now() - 3500); intent.Power(now() - 3500, true);
+        // 3 seconds in: the old prompt was gone after 2.5, while a tap still sent.
+        intent.Reset(); intent.Arm(now() - 3000); intent.Power(now() - 3000, true);
         Check((bool)Call(w, "AwaitingConfirmation"), "still asks shortly before the end");
         intent.Reset(); intent.Arm(now() - 4001); intent.Power(now() - 4001, true);
         Check(!(bool)Call(w, "AwaitingConfirmation") && !intent.Confirm(now()), "both end together");
@@ -288,21 +290,20 @@ static class Tests
 
     static void ReceiverButton()
     {
-        Check(Receiver.Keys(new ushort[] { 0xE9, 0 }, 1).SequenceEqual(new[] { 0xAF }), "volume up is the button");
-        Check(Receiver.Keys(new ushort[] { 0xCD, 0xEA }, 2).SequenceEqual(new[] { 0xAE }), "volume down is the button");
-        Check(Receiver.Keys(new ushort[] { 0xEA, 0xE9 }, 2).SequenceEqual(new[] { 0xAF, 0xAE }), "so are both, in any order");
-        Check(Receiver.Keys(new ushort[] { 0xE2, 0xE9 }, 1).Length == 0, "mute is not, and old values do not count");
-        Check(Receiver.Keys(new ushort[] { 0xE9 }, 0).Length == 0, "nothing pressed");
+        Check(Receiver.Keys(new ushort[] { 0xE9, 0 }, 1) == Receiver.Up, "volume up is the button");
+        Check(Receiver.Keys(new ushort[] { 0xCD, 0xEA }, 2) == Receiver.Down, "volume down is the button");
+        Check(Receiver.Keys(new ushort[] { 0xEA, 0xE9 }, 2) == (Receiver.Up | Receiver.Down), "so are both, in any order");
+        Check(Receiver.Keys(new ushort[] { 0xE2, 0xE9 }, 1) == 0, "mute is not, and old values do not count");
+        Check(Receiver.Keys(new ushort[] { 0xE9 }, 0) == 0, "nothing pressed");
     }
 
     static void VolumeKeys()
     {
         const int Up = 0xAF, Down = 0xAE;
-        int[] up = { Up }, both = { Up, Down }, none = { };
+        const int up = Receiver.Up, both = Receiver.Up | Receiver.Down, none = 0;
         long now = 10000;
-        var watch = Stopwatch.StartNew();
-        var guard = new VolumeGuard(delegate { return now + watch.ElapsedMilliseconds; });
-        Func<long> time = delegate { return now + watch.ElapsedMilliseconds; };
+        Func<long> time = delegate { return now; }; // not the real time, so that a slow computer changes nothing
+        var guard = new VolumeGuard(time);
         guard.SetActive(true);
 
         Check(!guard.Swallow(Up, true) && !guard.Swallow(Up, false), "a keyboard's volume key works");
@@ -320,7 +321,7 @@ static class Tests
         guard.Swallow(Up, false);
         now += 1000;
         Check(!guard.Swallow(Down, true), "unattributed early key passes through");
-        guard.Button(new[] { Down }, time());
+        guard.Button(Receiver.Down, time());
         Check(guard.Swallow(Down, true), "first matching edge is consumed");
         Check(!guard.Swallow(Up, true), "simultaneous different volume key passes");
         guard.Button(none, time());

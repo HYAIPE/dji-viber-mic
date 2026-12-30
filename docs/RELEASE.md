@@ -12,7 +12,7 @@ Tap the mic button to dictate. Tap power, then tap mic within four seconds to co
 
 - [x] Reviewed source at `a9e904e` and made incremental commits on a dedicated local branch. [Technical audit](AUDIT.md)
 - [x] Baseline built. Seventy-seven safe baseline checks passed. The original live-injection test was omitted in isolation.
-- [x] Candidate built with the native framework compiler on Windows x64 with warnings as errors. **144 hardware-free checks passed, zero failed.** Coverage includes the confirmation prompt, pausing, unreadable settings, duplicate gestures, target cancellation, partial writes, partial keyboard insertion, mixed transmitters, settings, recovery policy and delayed dictation transitions.
+- [x] Candidate built with the native framework compiler on Windows x64 with warnings as errors. **146 hardware-free checks passed, zero failed.** Coverage includes the confirmation prompt, pausing, unreadable settings, duplicate gestures, target cancellation, partial writes, partial keyboard insertion, mixed transmitters, settings, recovery policy and delayed dictation transitions.
 - [x] Verified exact receiver identifiers, current Microsoft WinUSB binding and widget GUID on a connected receiver using read-only queries.
 - [x] Reviewed MIT and BSD terms, notices, artwork provenance and independent-project wording. [Notices](../THIRD-PARTY-NOTICES.md)
 - [x] Ran local packaging, extracted the ZIP, checked the executable against the fresh build and generated the checksum sidecar.
