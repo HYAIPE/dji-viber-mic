@@ -1,0 +1,27 @@
+# Troubleshooting
+
+## Receiver and driver
+
+1. Plug in one first-generation receiver. Run the read-only command below in a terminal. Look for the exact hardware ID, status and driver name. Redact the unique instance suffix before sharing.
+2. If there is no matching device, reconnect directly to a different USB port and check Device Manager. An audio endpoint alone does not identify the status interface.
+3. **Power button presses Enter** offers setup or recovery. Check the displayed instance before approving UAC. Automatic installation requires an initially unbound interface without existing interface GUID assignments. Setup records that original state in the machine registry under `SOFTWARE\DJI Vibe Mic\Driver recovery`, per instance. A denied prompt leaves the driver in place.
+4. After setup, verify the same instance reports `winusb.inf`, started, and that the widget sees the power channel. Test standard audio and HID separately. If Windows requests a restart, restart at a convenient time, reconnect to the same port and check again.
+5. For interrupted setup or rollback, reconnect **the same receiver to the same port** and choose the menu again. The helper keeps the recovery record until the interface is present, unbound and clear of the widget's GUID. Close other software using the channel before retrying. If Windows picked another driver, the helper stops.
+6. A pre-alpha or independently installed WinUSB binding has no verified previous state. In Device Manager, use **Properties → Details → Hardware Ids** and confirm `MI_06`. Review **Driver** and the original installation record. Use **Roll Back Driver** if Windows offers the known prior binding. If the previous state is unknown, leave the binding in place and report the installation details. Never delete a shared driver package. The widget can be closed or removed independently.
+
+```powershell
+pnputil /enum-devices /connected /deviceid "USB\VID_2CA3&PID_4011&MI_06" /ids
+```
+
+## Dictation and focus
+
+- **check Windows voice typing**: select Wireless Mic Rx as default input, verify Windows microphone permissions and internet availability, click a blank document and try Win+H manually. Finish any competing audio session. The widget uses the TextInputHost session as a hint. Slow recognition or an interrupted connection can leave text incomplete.
+- **mic button to confirm**: press the transmitter's link button once within four seconds. Pausing, focusing another target, a manual Enter or a connection change can cancel. Restart dictation to re-arm. Control handles do not identify individual browser fields, terminal tabs or editor panes reliably.
+- **focus monitor unavailable**, **restart the widget** or **Windows refused it**: restart the widget and use an ordinary, non-elevated test editor. Check for held modifiers. The widget cannot inspect the destination's result.
+- **noise restore unverified** or **noise restore write failed**: check each transmitter's setting with the widget paused. A full USB write is only transport evidence. The next matching status from the same transmitter set provides readback. Partial or missing readback leaves restoration uncertain. Received status has no reliable origin or per-transmitter restore acknowledgement.
+- Keyboard volume keys normally pass immediately. Windows' low-level hook supplies no originating device handle. A physical key very close to a matching HID edge can still correlate incorrectly. An early receiver event may adjust system volume.
+- Custom shortcuts send the configured combination. Session-based settling and automatic stop are specific to Windows voice typing. Other dictation apps may need extra time to finish.
+
+## Restrict submission to selected applications
+
+Close the widget and edit `data/widget.json`. Add `"allowedApps": ["notepad", "Code", "WindowsTerminal"]` to the existing JSON object. Use exact process names without `.exe`, matching case-insensitively. An empty list permits eligible foreground processes. The process-name check also excludes foreground names beginning with DJI. A browser-hosted configuration tool shares the browser process, so pause before changing receiver settings. Remove or rename a broken settings file to restore defaults.

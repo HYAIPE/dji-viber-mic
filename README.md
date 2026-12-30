@@ -1,142 +1,40 @@
-# dji-viber-mic
+# DJI Viber Mic for Windows
 
-<img align="right" width="10%" src="docs/icon.png" alt="Black transmitter with a brushed silver DJI plate and a blue status light">
+Use a first-generation DJI Mic Mini and its USB receiver to dictate into a focused text field and trigger its submit shortcut. The compact, always-on-top widget is a native C# Windows application. V1 is receiver-based. Direct Bluetooth is experimental research.
 
-**Two buttons. One widget. Any text box.**
+![DJI Mic Mini and the floating widget](docs/widget.png)
 
-Use the buttons on a first-generation DJI Mic Mini to dictate and send on Windows, in Claude Code, Codex or another text field. The mic captures your voice, Windows' own voice typing transcribes it, and the active app gets the text. This always-on-top widget connects them.
+## Install and use
 
-**Independent open-source project.** No affiliation with or endorsement by DJI or Microsoft.
+Use Windows 11 with .NET Framework 4.8, a first-generation receiver (`2CA3:4011`), a paired transmitter and a text field in an app running at your privilege level. Download the source ZIP or clone this repository, unpack it into a trusted folder and run `widget.bat`. It uses the Windows framework compiler. A prepared alpha ZIP also includes an unsigned executable. Verify the ZIP against its accompanying SHA-256 checksum. Choose **Wireless Mic Rx** as the Windows input. For a first trial, open a blank Notepad document.
 
-![Press the mic button and talk, then tap the power button to send](docs/widget.png)
-
-[Install](#install) · [Set up](#setup) · [Update or uninstall](#update)
-
-| Button | Shortcut | Action |
-| --- | --- | --- |
-| Mic button | Win+H | Start dictation. Press again to stop without sending. |
-| Power button | Enter | Turn the mic off, wait for the last words, then send, insert a line break or confirm, depending on the active app. |
-| No button | Say “press enter” | Windows sends, and the widget turns the mic off. Pause for a second first. |
-
-The mic button is the one with the link symbol, which DJI uses for pairing. The power button needs a [one-time setup](#power). Everything else works without it.
-
-**Tested with one first-generation USB receiver (`2CA3:4011`) and two transmitters, on Windows 11, in VS Code.** Other receivers are not recognized yet. Try it in a blank document first.
-
-<a id="install"></a>
-## Install
-
-Use a PC running Windows 11, a first-generation DJI Mic Mini and its USB receiver. Windows' voice typing also needs an internet connection. There is nothing else to download.
-
-```sh
-git clone https://github.com/HYAIPE/dji-viber-mic.git
-```
-
-Or choose **Code → Download ZIP** and unpack it. Put the folder where it can stay, then run `widget.bat`.
-
-The first start builds `DJI Vibe Mic.exe` from source with the C# compiler included in Windows. Because it is built on your own computer, **nobody has signed it**. If you downloaded a ZIP, Windows may ask whether you trust `widget.bat`. It is short, so have a look inside first.
-
-The widget starts at the bottom left of the screen. Right-click it and choose **Start with Windows** to have it there every day.
-
-<a id="setup"></a>
-## First use
-
-1. Plug in the USB receiver and turn on the transmitter. The widget shows **ready**. If it says that Windows uses another microphone, click that line and choose **Wireless Mic Rx** as the input.
-2. Click into a text field and press the mic button once. The widget shows **listening** and how loud you are. Speak, then press again to stop. Your text stays where it is, so you can read it over first.
-3. Set up the [power button](#power), then tap it to send. You can tap it while you are still talking, or after you have stopped.
-4. Change either shortcut under **Change keys**, for example to Ctrl+Enter for sending. Esc cancels, Backspace brings back the original. You can choose the shortcut of another dictation app too, but the widget only recognizes Windows' own: with others, it does not wait for the last words or turn the mic off.
-
-Changed your mind? Press the mic button while the widget shows **sending**, and nothing is sent. Pressing Enter by hand or clicking **enter** on the widget works too. After any Enter, the mic turns off. To keep talking instead, turn off **Mic off after Enter** in the menu. Shift+Enter never turns the mic off.
-
-“Press enter” is a command of Windows' voice typing. It only counts when you say it on its own. Said in one go with the rest of your sentence, it is typed as text.
-
-<a id="power"></a>
-### Set up the power button
-
-Right-click the widget, choose **Power button presses Enter**, click **OK**, then **Yes** when Windows asks for permission. You do this once on each computer. Choose the same entry again to undo it.
-
-- The receiver does not report the power button as a key. It only shows in the receiver's status channel, for which Windows has no driver. The setup assigns WinUSB to that channel, a general driver made by Microsoft that comes with Windows. The sound and the mic button keep their own drivers.
-- A tap normally switches noise cancelling on or off. The widget notices that and switches it back in about 0.1 seconds. To switch it on purpose, pause the widget and tap the button.
-- Tap the button, do not hold it. Holding it turns the transmitter off.
-
-### The widget
-
-Click a line to do it with the mouse. The cursor stays in your text field. Drag the widget to move it, and double-click an empty spot to switch between the panel and one line. Right-click for everything else, such as pausing it or making the glass darker.
-
-<table><tr>
-<td width="33%" valign="top"><img src="docs/before-setup.png" width="320" alt="Without the power button, the widget suggests saying press enter"></td>
-<td width="33%" valign="top"><img src="docs/other-mic.png" width="320" alt="A yellow line says that Windows uses another microphone"></td>
-<td width="33%" valign="top"><img src="docs/no-receiver.png" width="320" alt="A red status says that the receiver was not found"></td>
-</tr></table>
-
-Green is ready, blue is busy, yellow is paused or not sent, and red needs you. These pictures are drawn by the widget's own code with sample data: before the power button is set up, with another microphone selected, and without the receiver.
-
-## Audio and privacy
-
-- The widget does not listen to the microphone. It asks Windows which program does, and how loud it is. The mic is only on during voice typing, unless another program uses it.
-- **Windows' voice typing sends your speech to Microsoft** to turn it into text, just as when you press Win+H yourself. The widget itself never goes online.
-- To Windows, the mic button is a volume key. The widget reads it directly from the receiver and holds back the volume change. The volume keys on your keyboard still work.
-- For this, the widget sees key presses. It acts on the volume keys, on Enter during voice typing, and on the keys you press while choosing a shortcut. It ignores all others and records none.
-- The widget does not save or upload audio, and it does not read text fields or the clipboard. Its settings are in `data/widget.json`.
-
-If you go to another window while the widget shows **sending**, it does not press Enter. It cannot see the text, so it waits until you have been quiet for a second, turns the mic off, and gives the last words another second to arrive. Do not press the mic button twice in a row, because DJI may use that for pairing. The widget counts it as one press.
-
-<a id="update"></a>
-## Update or uninstall
-
-Close the widget with **right-click → Close widget**, get the new version and run `widget.bat` again. Keep the `data` folder to keep your settings.
-
-```sh
-git pull
-```
-
-To uninstall, first choose **Power button presses Enter** again if you have set it up, and turn off **Start with Windows**. Then close the widget and delete the folder.
-
-<a id="repair"></a>
-## Repair
-
-| Status in the widget | What to do |
+| Gesture | Default action |
 | --- | --- |
-| ready | Click into a text field, then press the mic button. |
-| receiver not found | Plug in the USB receiver. Only the first-generation one is recognized. |
-| Windows uses … | Click that line and choose **Wireless Mic Rx** as the input. |
-| no sound, is the mic on? | Turn on the transmitter and check that it is linked to the receiver. |
-| used by … | Another program is using the microphone. Close it if dictation does not start. |
-| sending… takes long | It waits for a pause, for at most 2.5 seconds when it is noisy. |
-| not sent: window changed | You went to another window or field before the text was complete. Go back and tap the power button again. |
-| not sent: click in a text box first | The widget itself was active. Click where the text should go. |
-| not sent: a key is held | Let go of Ctrl, Alt, Shift or the Windows key and try again. |
-| mic still on | Voice typing could not be turned off after Enter. Press the mic button. |
+| Tap the link/mic button | Send Win+H to start or stop dictation. This arms one power action in the same target for up to two minutes. |
+| Tap power after dictating | A noise-cancellation change requests confirmation. Tap the **mic button within four seconds** to confirm. |
+| Tap mic while the widget shows **sending** | Cancel the pending shortcut. Manual Enter, pausing and detected focus or connection changes also invalidate the action. |
+| Click the widget's Enter row | Request the configured shortcut directly for the focused target. |
 
-The power button does nothing? Check that the **enter** line says **power button**. The button must be set to switch noise cancelling, as it was on the transmitters tested. Only one program can read the receiver's status at a time.
+Right-click **Power button presses Enter** for optional status-channel setup. Only the unbound `MI_06` interface is eligible for automatic setup. The dialog shows the device instance and asks for administrator permission. Standard audio and the mic button use separate interfaces. The same menu recovers a recorded installation. Earlier installations without a recovery record need manual review. See the [driver and recovery guide](docs/TROUBLESHOOTING.md).
 
-The buttons do nothing in one program? Windows does not let the widget press keys in programs that run as administrator.
+The default confirmation is keyboard-free. Turning off **Confirm power with mic button** opts into single-tap sending while armed. An external noise-cancellation change can then request a send. Unarmed power taps retain their normal noise-cancellation effect. Pause before using DJI configuration software. Mixed transmitter states cannot be restored with the broadcast command. The utility checks transfer completion and subsequent status when attempting restoration.
 
-If you change noise cancelling in DJI's app while the widget is running, it looks like a tap on the power button. Pause the widget first.
+**Change keys** sets either shortcut. **Mic off after Enter** uses the observed Windows voice-typing session. The widget can display another application's microphone use, but cannot determine whether its transcription finished. A shortcut accepted by Windows can insert a newline, submit, or be ignored depending on the app. Chromium, Electron and terminal panes may share a native focus handle. Recheck the text before confirming. An optional process allowlist is described in [troubleshooting](docs/TROUBLESHOOTING.md).
 
-## Build from source
+Drag the widget to move it. Double-click an empty area to switch compact and expanded views. The menu controls glass opacity, pause and optional startup. Green indicates ready, blue indicates activity, yellow calls for attention and red indicates an error.
 
-`widget.bat` builds the widget whenever the source has changed. Close the widget before you rebuild it. To run the tests, use the following command from the repository root.
+## Privacy
 
-```sh
-powershell -ExecutionPolicy Bypass -File src/build.ps1 -Test
-```
+The widget reads USB reports, microphone endpoint/session metadata and peak levels locally. Its keyboard hook observes volume and Enter and supports the shortcut recorder. User-selected shortcut mappings and display preferences are stored in `data/widget.json`. Source review identified no audio recording, prompt collection, keystroke history, clipboard reads or application network client. Windows voice typing uses Microsoft's online speech recognition and requires internet access. [Microsoft voice typing](https://support.microsoft.com/en-us/accessibility/windows/use-voice-typing-to-talk-instead-of-type-on-your-pc)
 
-The tests need neither a microphone nor a receiver. Building needs no SDK and no packages.
+## Update and uninstall
 
-| File | Contents |
-| --- | --- |
-| `src/Receiver.cs` | The mic button, and telling it apart from real volume keys |
-| `src/Power.cs` | The power button, and putting noise cancelling back |
-| `src/Driver.cs` | Setting up and removing the driver for the power button |
-| `src/Mic.cs` | Which microphone is used, by which program, and how loud it is |
-| `src/Keys.cs` | Shortcuts, sending them, and the keyboard hook |
-| `src/Send.cs`, `src/Stop.cs` | When to press Enter, and when to turn the mic off after it |
-| `src/Widget.cs` | The window, the menu and the settings |
+Close the running widget. Pull the reviewed revision or unpack a new copy, retain `data` if desired and run `widget.bat`. Recreate the optional **Start with Windows** shortcut if you moved folders. To uninstall, turn off startup, review driver recovery while the same receiver is connected, close the widget and remove its folder.
 
-## License and credits
+## Development and credits
 
-[MIT licensed](LICENSE). The DJI plate on the icon and the picture identifies the supported hardware. The MIT license does not cover third-party trademarks. All marks belong to their respective owners.
+Run `powershell -NoProfile -ExecutionPolicy Bypass -File src/build.ps1 -Test` for the hardware-free suite. See [testing](docs/TESTING.md), [hardware compatibility](docs/HARDWARE-COMPATIBILITY.md), [changes](CHANGELOG.md), [release review](docs/RELEASE.md) and the [V2 roadmap](ROADMAP.md).
 
-- Forked from [Misakago/dji-vibe-mic](https://github.com/Misakago/dji-vibe-mic), where the idea, the icon and the picture of the transmitter come from.
-- The format of the receiver's status was worked out by [dji-mic-mo](https://github.com/usokawa/dji-mic-mo).
-- The look of the widget comes from [LLM Meter](https://github.com/HYAIPE/llm-meter).
+Forked from [Misakago's macOS utility](https://github.com/Misakago/dji-vibe-mic). The receiver protocol reference is [dji-mic-mo](https://github.com/usokawa/dji-mic-mo). The widget design draws on [LLM Meter](https://github.com/HYAIPE/llm-meter). [MIT license](LICENSE) and [third-party notices](THIRD-PARTY-NOTICES.md).
+
+Independent project, with no affiliation with or endorsement by DJI, Microsoft, OpenAI or Anthropic.
