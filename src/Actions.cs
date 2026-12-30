@@ -12,6 +12,7 @@ partial class Widget
     string[] allowedApps = new string[0];
     long toggled = -10000, voiceAtArm;
     bool listeningAtArm;
+    string dropped; // why the power button has nothing to send, for as long as the user has not been told
     bool WindowsDictation { get { return shortcuts[0].ToString() == Defaults[0]; } }
     const string Refused = "Windows refused it";
 
@@ -26,8 +27,8 @@ partial class Widget
         {
             lock (actions)
             {
-                if ((intent.Armed && armedTarget.ChangedBy(kind, window)) ||
-                    (pendingTarget != null && pendingTarget.ChangedBy(kind, window))) Cancel();
+                if (intent.Armed && armedTarget.ChangedBy(kind, window)) Lose("window changed");
+                if (pendingTarget != null && pendingTarget.ChangedBy(kind, window)) Cancel();
             }
         };
         foregroundHook = SetWinEventHook(3, 3, IntPtr.Zero, focusCallback, 0, 0, 0);
@@ -48,16 +49,28 @@ partial class Widget
         Interlocked.Increment(ref generation);
         intent.Reset();
         armedTarget = null;
+        dropped = null;
     }
+
+    void Lose(string why) { Cancel(); dropped = why; }
 
     void CheckFocus()
     {
         lock (actions)
         {
-            if ((intent.Live(Now()) && (armedGeneration != generation || armedTarget.Left)) ||
-                (pendingTarget != null && pendingTarget.Left)) Cancel();
+            if (intent.Armed)
+            {
+                if (WindowsDictation && mic.VoiceTyping) intent.Extend(Now());
+                if (!intent.Live(Now())) Lose("dictate again");
+                else if (armedGeneration != generation) Cancel(); // Enter was pressed by hand
+                else if (armedTarget.Left) Lose("window changed");
+            }
+            if (pendingTarget != null && pendingTarget.Left) Cancel();
         }
     }
+
+    // Why nothing can be sent there, or null.
+    string Unsuitable(Target target) { return !target.Valid ? "no text box found" : target.Permitted(allowedApps) ? null : "app not allowed"; }
 
     // Whether a tap of the mic button would send right now.
     bool AwaitingConfirmation() { lock (actions) return intent.Live(Now()) && intent.Confirming; }
@@ -84,9 +97,13 @@ partial class Widget
         Cancel();
         long seen = mic.LastVoice;
         bool listening = mic.VoiceTyping;
-        if (!target.Valid || Shortcut.Problem() != null || target.Left || !Toggle()) { Say("dictation shortcut unavailable"); return; }
+        // The same keys turn voice typing off, so they have to work everywhere. Only sending needs a text box.
+        string problem = Shortcut.Problem() ?? (target.Valid && target.Left ? "window changed" : null);
+        if (problem == null && !Toggle()) problem = Refused;
+        if (problem != null) { Say(problem); return; }
         Flash(0);
-        if (target.Permitted(allowedApps))
+        dropped = Unsuitable(target);
+        if (dropped == null)
         {
             voiceAtArm = seen;
             listeningAtArm = listening;
@@ -96,18 +113,33 @@ partial class Widget
         }
     }
 
+    internal Func<string> FindReceiver = Driver.Device; // the tests have their own
+
+    // Returns whether the tap was meant for the widget, so that noise cancelling has to be put back.
     bool SendNow()
     {
         var target = Target.Current();
-        int atEvent = Volatile.Read(ref generation);
-        try { if (Driver.Device() == null) return false; }
+        int atEvent;
+        lock (actions)
+        {
+            if (paused || hookFailed || stopping) return false;
+            if (sending || AwaitingConfirmation()) return true; // tapped once more
+            if (!intent.Live(Now()))
+            {
+                if (dropped != null) Say("not sent: " + dropped);
+                dropped = null;
+                return false;
+            }
+            atEvent = generation;
+        }
+        try { if (FindReceiver() == null) return false; }
         catch (Exception) { Say("check receiver connection"); return false; }
         lock (actions)
         {
             if (atEvent != generation) return false;
             if (intent.Armed && WindowsDictation && (!mic.State.Present || mic.State.Other != null ||
                 (!listeningAtArm && mic.LastVoice == voiceAtArm)))
-            { Say("check Windows voice typing"); return false; }
+            { Say("check Windows voice typing"); return true; }
             if (paused || hookFailed || sending || stopping || !receiver.Attached || !power.Ready ||
                 armedGeneration != generation || target.Left || !target.Matches(armedTarget) || !target.Permitted(allowedApps) ||
                 !intent.Power(Now(), confirmPower)) return false;
@@ -120,7 +152,9 @@ partial class Widget
     void BeginSend(Target target, bool physical)
     {
         if (!FocusAvailable) { Say("focus monitor unavailable"); return; }
-        if (paused || sending || stopping || !target.Permitted(allowedApps)) return;
+        if (paused || sending || stopping) return;
+        string unsuitable = Unsuitable(target);
+        if (unsuitable != null) { Say("not sent: " + unsuitable); return; }
         Cancel();
         int token = generation;
         bool windows = WindowsDictation;
@@ -170,7 +204,7 @@ partial class Widget
         {
             lock (actions)
             {
-                if (token != generation || stopping || sending || !target.Valid) return;
+                if (!Stop.Turn(actions, delegate { return stopping; }, delegate { return token == generation; }) || sending || !target.Valid) return;
                 stopping = true;
                 pendingTarget = target;
             }
@@ -180,7 +214,7 @@ partial class Widget
                 string reason = Stop.Wait(delegate { return mic.VoiceTyping && token == Volatile.Read(ref generation); }, problem, Thread.Sleep);
                 lock (actions) { if (reason == null && mic.VoiceTyping && problem() == null && !Toggle()) Say(Refused); }
             }
-            finally { lock (actions) { stopping = false; pendingTarget = null; } }
+            finally { lock (actions) { stopping = false; pendingTarget = null; Monitor.PulseAll(actions); } }
         });
     }
 

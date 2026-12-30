@@ -19,7 +19,9 @@ using System.Windows.Threading;
 
 [assembly: DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
 [assembly: AssemblyInformationalVersion("1.0.0-alpha.1")]
+[assembly: AssemblyVersion("1.0.0.0")]
 [assembly: AssemblyTitle("DJI Vibe Mic")]
+[assembly: AssemblyProduct("DJI Vibe Mic for Windows, not made by DJI")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 
 partial class Widget : Window
@@ -502,6 +504,7 @@ partial class Widget : Window
     // Windows needs a driver to read the power button. It is one of its own, so nothing is downloaded.
     internal void TogglePower()
     {
+        if (power.Closed) { Say("setup is already open"); return; }
         string id;
         bool remove;
         try
@@ -602,7 +605,9 @@ partial class Widget : Window
         try
         {
             string json = File.Exists(SettingsFile) ? File.ReadAllText(SettingsFile) : "";
-            if (!string.IsNullOrWhiteSpace(json)) s = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(json);
+            var read = string.IsNullOrWhiteSpace(json) ? null : new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(json);
+            // Edited by hand, so "allowedapps" counts too. The same name twice cannot be read.
+            if (read != null) s = new Dictionary<string, object>(read, StringComparer.OrdinalIgnoreCase);
         }
         catch (Exception) { Block(); }
         if (s == null) return; // first start, or an unreadable file: use the defaults
@@ -610,10 +615,13 @@ partial class Widget : Window
         {
             // Something can be missing in a file of another version.
             Func<string, object, object> get = delegate(string name, object otherwise) { object value; return s.TryGetValue(name, out value) && value != null ? value : otherwise; };
-            var apps = get("allowedApps", new string[0]) as System.Collections.IList;
-            if (apps == null || apps.Cast<object>().Any(x => !(x is string) || string.IsNullOrWhiteSpace((string)x)))
-                Block();
-            else allowedApps = apps.Cast<string>().ToArray();
+            object list;
+            if (s.TryGetValue("allowedApps", out list))
+            {
+                var apps = list as System.Collections.IList;
+                if (apps == null || apps.Cast<object>().Any(x => !(x is string) || string.IsNullOrWhiteSpace((string)x))) Block();
+                else allowedApps = apps.Cast<string>().Select(ProcessName).ToArray();
+            }
             confirmPower = (bool)get("confirmPower", true);
             var keys = ((System.Collections.IEnumerable)get("keys", Defaults)).Cast<string>().ToArray();
             for (int i = 0; i < Math.Min(keys.Length, shortcuts.Length); i++) shortcuts[i] = Shortcut.Parse(keys[i]) ?? shortcuts[i];
@@ -628,6 +636,12 @@ partial class Widget : Window
             if (double.IsInfinity(anchorX) || double.IsInfinity(anchorY) || double.IsNaN(anchorY)) anchorX = double.NaN;
         }
         catch (Exception) { /* a value is missing or of another type: use the defaults from there on */ }
+    }
+
+    static string ProcessName(string app)
+    {
+        app = app.Trim();
+        return app.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? app.Substring(0, app.Length - 4) : app;
     }
 
     // There may be an allowlist in the file, so do not send as if there were none.

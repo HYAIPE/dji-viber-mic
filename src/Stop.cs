@@ -1,5 +1,6 @@
 // Turns voice typing off after Enter. Windows presses Enter itself when you say "press enter", but then keeps listening.
 using System;
+using System.Threading;
 
 static class Stop
 {
@@ -17,5 +18,13 @@ static class Stop
             sleep(50);
         }
         return "";
+    }
+
+    // Enter can come twice in a row, or repeat while it is held. One at a time, and only the last one counts.
+    // To be called with the gate locked, which is open while this waits. Returns whether it is this one's turn.
+    internal static bool Turn(object gate, Func<bool> busy, Func<bool> latest)
+    {
+        while (busy() && latest()) Monitor.Wait(gate, 50);
+        return latest() && !busy();
     }
 }

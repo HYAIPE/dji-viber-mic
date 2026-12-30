@@ -79,13 +79,17 @@ class Shortcut
     public bool Send()
     {
         var events = Events();
-        int size = Marshal.SizeOf(typeof(Input));
-        int inserted = SendInput(events.Length, events, size);
+        int inserted = Insert(events);
         if (inserted == events.Length) return true;
         var releases = Releases(events, inserted);
-        if (releases.Length > 0) SendInput(releases.Length, releases, size);
+        if (releases.Length > 0) Insert(releases);
         return false;
     }
+
+    // The tests put their own in place of this one and the next, so that they never press a key.
+    internal static Func<Input[], int> Insert = delegate(Input[] events) { return SendInput(events.Length, events, Marshal.SizeOf(typeof(Input))); };
+    // Why keys should not be sent right now, or null.
+    internal static Func<string> Problem = FindProblem;
 
     internal static Input[] Releases(Input[] events, int inserted)
     {
@@ -112,15 +116,48 @@ class Shortcut
 
     static readonly int Own = System.Diagnostics.Process.GetCurrentProcess().Id;
 
-    // Why keys should not be sent right now, or null.
-    public static string Problem()
+    static string FindProblem()
     {
         int process;
         GetWindowThreadProcessId(GetForegroundWindow(), out process);
         if (process == Own) return "click in a text box first";
+        if (Above(process)) return "app runs as admin";
         // A held Ctrl would turn Win+H into something else.
         return new[] { 0x10, 0x11, 0x12, 0x5B, 0x5C }.Any(key => GetAsyncKeyState(key) < 0) ? "a key is held" : null;
     }
+
+    // Windows drops keys for a program with more rights than ours, and still says that they were sent.
+    internal static bool Above(int process) { return Level(process) > OwnLevel; }
+    static readonly int OwnLevel = Level(Own);
+
+    // How much Windows trusts a program: 0x2000 is usual, 0x3000 is an administrator's. 0 when it does not tell.
+    internal static int Level(int process)
+    {
+        IntPtr handle = OpenProcess(0x1000, false, process), token = IntPtr.Zero, label = IntPtr.Zero;
+        try
+        {
+            int size;
+            if (handle == IntPtr.Zero || !OpenProcessToken(handle, 8, out token)) return 0;
+            GetTokenInformation(token, 25, IntPtr.Zero, 0, out size);
+            if (size <= 0) return 0;
+            label = Marshal.AllocHGlobal(size);
+            if (!GetTokenInformation(token, 25, label, size, out size)) return 0;
+            var id = Marshal.ReadIntPtr(label);
+            return Marshal.ReadInt32(GetSidSubAuthority(id, Marshal.ReadByte(GetSidSubAuthorityCount(id)) - 1));
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(label);
+            if (token != IntPtr.Zero) CloseHandle(token);
+            if (handle != IntPtr.Zero) CloseHandle(handle);
+        }
+    }
+    [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(int access, bool inherit, int process);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr handle);
+    [DllImport("advapi32.dll")] static extern bool OpenProcessToken(IntPtr process, int access, out IntPtr token);
+    [DllImport("advapi32.dll")] static extern bool GetTokenInformation(IntPtr token, int what, IntPtr data, int size, out int need);
+    [DllImport("advapi32.dll")] static extern IntPtr GetSidSubAuthority(IntPtr id, int i);
+    [DllImport("advapi32.dll")] static extern IntPtr GetSidSubAuthorityCount(IntPtr id);
 
     static Input Event(int key, bool up)
     {

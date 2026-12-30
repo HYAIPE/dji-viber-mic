@@ -68,14 +68,17 @@ class Target
     internal bool Valid { get { return window != IntPtr.Zero && control != IntPtr.Zero && process != 0; } }
     internal uint ProcessId { get { return process; } }
 
-    public static Target Current()
+    internal static Func<Target> Current = Find; // the tests have their own
+
+    static Target Find()
     {
         var target = new Target();
         var window = GetForegroundWindow();
         uint process;
         uint thread = GetWindowThreadProcessId(window, out process);
         var info = new ThreadInfo { Size = Marshal.SizeOf(typeof(ThreadInfo)) };
-        if (thread != 0 && GetGUIThreadInfo(thread, ref info) && info.Active == window &&
+        // 0 means the thread in front. A console window names a thread of the program inside it, which knows nothing about the focus.
+        if (thread != 0 && GetGUIThreadInfo(0, ref info) && info.Active == window &&
             IsWindow(info.Focus) && GetForegroundWindow() == window)
         {
             target.window = window; target.control = info.Focus;
@@ -91,7 +94,15 @@ class Target
     }
     internal bool ChangedBy(uint kind, IntPtr changedWindow)
     {
-        return (kind == 3 ? window : control) != changedWindow;
+        return Changes(kind, changedWindow, window, control, GetAncestor(changedWindow, 2));
+    }
+
+    // Kind 3 is another window in front, the other one is the focus. The focus cannot get into another window without that window
+    // coming to the front, so a report from there is only about that window itself. The voice typing bar is such a window.
+    internal static bool Changes(uint kind, IntPtr changed, IntPtr window, IntPtr control, IntPtr top)
+    {
+        if (kind == 3) return changed != window;
+        return changed != control && (top == window || top == IntPtr.Zero);
     }
     public bool Left { get { return !Matches(Current()); } }
 
@@ -113,6 +124,7 @@ class Target
     }
 
     [DllImport("user32.dll")] static extern bool IsWindow(IntPtr window);
+    [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr window, int which);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
     [StructLayout(LayoutKind.Sequential)]
     struct ThreadInfo { public int Size, Flags; public IntPtr Active, Focus, Capture, MenuOwner, MoveSize, Caret; public int L, T, R, B; }
@@ -124,20 +136,23 @@ class Target
 class SubmissionIntent
 {
     public const int ArmMilliseconds = 120000, ConfirmMilliseconds = 4000;
-    long expires;
+    long armedUntil, confirmUntil;
     public bool Confirming { get; private set; }
     public bool Armed { get; private set; }
     public void Reset() { Armed = Confirming = false; }
-    public void Arm(long now) { Armed = true; Confirming = false; expires = now + ArmMilliseconds; }
+    public void Arm(long now) { Armed = true; Confirming = false; armedUntil = now + ArmMilliseconds; }
+    // Called while the dictation goes on, so the time counts from its end.
+    public void Extend(long now) { if (Live(now)) armedUntil = now + ArmMilliseconds; }
     public bool Live(long now)
     {
-        if (now >= expires) Reset();
+        if (Confirming && now >= confirmUntil) Confirming = false; // not confirmed in time, so power has to be tapped again
+        if (!Confirming && now >= armedUntil) Reset();
         return Armed;
     }
     public bool Power(long now, bool confirm)
     {
         if (!Live(now) || Confirming) return false;
-        if (confirm) { Confirming = true; expires = now + ConfirmMilliseconds; }
+        if (confirm) { Confirming = true; confirmUntil = now + ConfirmMilliseconds; }
         else Reset();
         return true;
     }

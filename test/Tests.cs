@@ -1,5 +1,6 @@
 // Run with: powershell -ExecutionPolicy Bypass -File src/build.ps1 -Test
-// Hardware-free. Shortcut tests inspect event arrays without installing a hook or injecting keys.
+// Hardware-free. Shortcut tests inspect event arrays without installing a hook or injecting keys. The flow tests run the real widget
+// with a pretended mic, text box and keyboard.
 // "Tests.exe shots <folder>" draws the widget into PNG files, without showing it.
 using System;
 using System.Collections.Generic;
@@ -11,6 +12,7 @@ using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using Reflected = System.Reflection.BindingFlags;
 
 static class Tests
 {
@@ -20,7 +22,8 @@ static class Tests
     [STAThread]
     static int Main(string[] args)
     {
-        // Never touch the real settings.
+        // Never press a real key and never touch the real settings.
+        Shortcut.Insert = delegate { throw new InvalidOperationException("a test pressed a key"); };
         Environment.SetEnvironmentVariable("DJI_VIBE_MIC_DATA", Path.Combine(Path.GetTempPath(), "dji-vibe-mic-test-" + Process.GetCurrentProcess().Id));
         if (args.Length == 2 && args[0] == "shots") { Shots(args[1]); return 0; }
         if (args.Length == 1 && args[0] == "probe") return Probe();
@@ -48,6 +51,10 @@ static class Tests
         Check(Send.Inject(delegate { return null; }, delegate { return false; }) != null, "failed injection is reported");
         ConfirmPrompt();
         Pausing();
+        FocusReports();
+        Rights();
+        DoubleEnter();
+        Flows();
         LevelScale();
         Console.WriteLine(passed + " checks passed, " + failed + " failed");
         return failed == 0 ? 0 : 1;
@@ -171,6 +178,17 @@ static class Tests
             }
             File.WriteAllText(Path.Combine(folder, "widget.json"), "{\"allowedApps\":[\"notepad\"]}");
             Check(!new Widget().SettingsBroken && Apps(new Widget()).Single() == "notepad", "a good allowlist");
+            // Written by hand. Not reading one of these as an allowlist would mean sending to every app.
+            foreach (string json in new[] { "{\"allowedapps\":[\"notepad\"]}", "{\"AllowedApps\":[\" notepad.exe \"]}", "{\"allowedApps\":[\"notepad.EXE\"]}" })
+            {
+                File.WriteAllText(Path.Combine(folder, "widget.json"), json);
+                Check(!new Widget().SettingsBroken && Apps(new Widget()).SequenceEqual(new[] { "notepad" }), "understands " + json);
+            }
+            foreach (string json in new[] { "{\"allowedApps\":null}", "{\"allowedApps\":[\"notepad\"],\"allowedapps\":[]}" })
+            {
+                File.WriteAllText(Path.Combine(folder, "widget.json"), json);
+                Check(new Widget().SettingsBroken, "nothing is sent with " + json);
+            }
             File.WriteAllText(Path.Combine(folder, "widget.json"), "");
             Check(!new Widget().SettingsBroken && Apps(new Widget()).Length == 0, "an empty file holds no allowlist");
             File.Delete(Path.Combine(folder, "widget.json"));
@@ -179,8 +197,9 @@ static class Tests
         finally { Directory.Delete(folder, true); }
     }
 
-    const System.Reflection.BindingFlags Hidden = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+    const Reflected Hidden = Reflected.Instance | Reflected.NonPublic;
     static object Field(Widget w, string name) { return typeof(Widget).GetField(name, Hidden).GetValue(w); }
+    static void Set(object o, string name, object value) { o.GetType().GetField(name, Hidden | Reflected.Public).SetValue(o, value); }
     static object Call(Widget w, string name) { return typeof(Widget).GetMethod(name, Hidden).Invoke(w, null); }
     static string[] Apps(Widget w) { return (string[])Field(w, "allowedApps"); }
 
@@ -202,7 +221,7 @@ static class Tests
         const string Prompt = "mic button to confirm";
         var w = new Widget { Attached = true };
         var intent = (SubmissionIntent)Field(w, "intent");
-        Func<long> now = delegate { return (long)typeof(Widget).GetMethod("Now", System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic).Invoke(null, null); };
+        Func<long> now = delegate { return (long)typeof(Widget).GetMethod("Now", Reflected.Static | Reflected.NonPublic).Invoke(null, null); };
         Check(StatusOf(w) != Prompt, "no prompt without a power tap");
         intent.Arm(now()); intent.Power(now(), true);
         Check((bool)Call(w, "AwaitingConfirmation"), "waiting for the mic button");
@@ -215,6 +234,7 @@ static class Tests
         intent.Reset(); intent.Arm(now() - 4001); intent.Power(now() - 4001, true);
         Check(!(bool)Call(w, "AwaitingConfirmation") && !intent.Confirm(now()), "both end together");
         w.Confirming = true;
+        Set(w, "armedTarget", new Target());
         Call(w, "Tick");
         Check(!w.Confirming && StatusOf(w) != Prompt, "the widget takes the prompt away");
         intent.Arm(now()); intent.Power(now(), true); Call(w, "Cancel");
@@ -234,6 +254,215 @@ static class Tests
         Pump(50); // saves into the folder of the tests
         string folder = Environment.GetEnvironmentVariable("DJI_VIBE_MIC_DATA");
         if (Directory.Exists(folder)) Directory.Delete(folder, true);
+    }
+
+    static void FocusReports()
+    {
+        const uint Front = 3, Focus = 0x8005;
+        IntPtr window = new IntPtr(10), box = new IntPtr(11), other = new IntPtr(20), bar = new IntPtr(30), gone = IntPtr.Zero;
+        Check(Target.Changes(Front, other, window, box, other) && !Target.Changes(Front, window, window, box, window), "another window in front");
+        Check(Target.Changes(Focus, new IntPtr(12), window, box, window), "another box in the same window");
+        Check(!Target.Changes(Focus, box, window, box, window), "the box itself");
+        Check(!Target.Changes(Focus, bar, window, box, bar), "a window that is not in front, like the voice typing bar");
+        Check(Target.Changes(Focus, new IntPtr(13), window, box, gone), "a box that is gone already");
+    }
+
+    static void Rights()
+    {
+        int own = Process.GetCurrentProcess().Id;
+        Check(Shortcut.Level(own) >= 0x1000 && !Shortcut.Above(own), "a program with the same rights");
+        Check(Shortcut.Level(-4) == 0 && !Shortcut.Above(-4), "a program that cannot be asked");
+    }
+
+    // Two Enters in a row: the first one still waits when the second one comes.
+    static void DoubleEnter()
+    {
+        var gate = new object();
+        bool busy = true;
+        int latest = 2;
+        var results = new int[3]; // 1 is yes, 2 is no
+        Func<int, Thread> ask = delegate(int n)
+        {
+            var t = new Thread(delegate() { lock (gate) { results[n] = Stop.Turn(gate, delegate { return busy; }, delegate { return latest == n; }) ? 1 : 2; } });
+            t.Start();
+            return t;
+        };
+        Check(ask(1).Join(2000) && results[1] == 2, "an Enter that is not the last one does nothing");
+        var second = ask(2);
+        Thread.Sleep(80);
+        Check(results[2] == 0, "the last one waits for its turn");
+        lock (gate) { busy = false; Monitor.PulseAll(gate); }
+        Check(second.Join(2000) && results[2] == 1, "and gets it");
+    }
+
+    // The whole way from a tap to the keys, in the real widget. Only the mic, the text box and the keyboard are pretended.
+    class Desk
+    {
+        public readonly Widget W = Fresh();
+        public readonly List<string> Keys = new List<string>();
+        public Target Box = Place(100, 101);
+        readonly object mic;
+
+        public static Target Place(int window, int control)
+        {
+            var t = new Target();
+            if (window == 0) return t;
+            Set(t, "window", new IntPtr(window)); Set(t, "control", new IntPtr(control));
+            Set(t, "process", (uint)Process.GetCurrentProcess().Id); Set(t, "thread", 1u);
+            return t;
+        }
+
+        // Without the settings of the one before.
+        static Widget Fresh()
+        {
+            Pump(50);
+            string folder = Environment.GetEnvironmentVariable("DJI_VIBE_MIC_DATA");
+            if (Directory.Exists(folder)) Directory.Delete(folder, true);
+            return new Widget { Attached = true };
+        }
+
+        public Desk()
+        {
+            mic = Field(W, "mic");
+            Set(Field(W, "receiver"), "attached", true);
+            ((PowerButton)Field(W, "power")).Ready = true;
+            Set(W, "foregroundHook", new IntPtr(1)); Set(W, "controlHook", new IntPtr(1));
+            W.FindReceiver = delegate { return "pretended"; };
+            Listening(false);
+            Target.Current = delegate { return Box; };
+            Shortcut.Problem = delegate { return null; };
+            Shortcut.Insert = delegate(Shortcut.Input[] events)
+            {
+                // Win+H switches voice typing on and off, like Windows does.
+                string key = events[0].Key == 0x5B ? "Win+H" : events[0].Key == 0x0D ? "Enter" : "?";
+                lock (Keys) Keys.Add(key);
+                if (key == "Win+H") Listening(!((Mic)mic).VoiceTyping);
+                return events.Length;
+            };
+        }
+
+        public void Listening(bool on)
+        {
+            if (on || ((Mic)mic).VoiceTyping) Set(mic, "lastVoice", ((Mic)mic).LastVoice + ((Mic)mic).SinceVoice); // now
+            Set(mic, "state", new MicState { Present = true, Listener = on ? "voice typing" : null });
+        }
+
+        // Someone is talking, so sending waits for a pause first. That leaves time to interfere, also on a busy computer.
+        public void Talk() { Set(mic, "lastLoud", ((Mic)mic).LastVoice + ((Mic)mic).SinceVoice); }
+
+        // A second goes by after every tap, since the button itself does not allow faster ones.
+        public void Mic() { Call(W, "Press"); Set(W, "toggled", (long)Field(W, "toggled") - 1000); }
+        public bool Power() { return (bool)Call(W, "SendNow"); }
+        public string Status { get { Call(W, "Tick"); Pump(20); return StatusOf(W); } }
+        public bool Waiting { get { return (bool)Call(W, "AwaitingConfirmation"); } }
+        public string Typed { get { lock (Keys) return string.Join(" ", Keys); } }
+        // Runs until nothing is on its way any more.
+        public string Finish()
+        {
+            for (int i = 0; i < 100 && ((bool)Field(W, "sending") || (bool)Field(W, "stopping")); i++) { Call(W, "CheckFocus"); Pump(50); }
+            return Typed;
+        }
+    }
+
+    static void Flows()
+    {
+        var problem = Shortcut.Problem; var insert = Shortcut.Insert; var current = Target.Current;
+        try
+        {
+            var d = new Desk();
+            Check(!d.Power() && d.Typed == "", "power without dictation is the transmitter's own business");
+            d.Mic();
+            Check(d.Typed == "Win+H" && !d.Waiting, "the mic button starts voice typing");
+            Check(d.Power() && d.Waiting && d.Status == "mic button to confirm" && d.Typed == "Win+H", "power asks first");
+            Check(d.Power() && d.Waiting, "a second power tap is taken back too, and still only asks");
+            d.Mic();
+            Check(d.Status == "sending\u2026" && d.Power(), "so is one while it sends");
+            Check(d.Finish() == "Win+H Win+H Enter", "voice typing off, then one Enter: " + d.Typed);
+            Check(!d.Power() && !d.Waiting && d.Finish() == "Win+H Win+H Enter", "one dictation sends once: " + d.Typed);
+
+            d = new Desk();
+            d.Mic(); d.Power();
+            var intent = (SubmissionIntent)Field(d.W, "intent");
+            Set(intent, "confirmUntil", 0L); // the four seconds are over
+            Check(!d.Waiting && intent.Armed, "not confirmed in time");
+            Check(d.Power() && d.Waiting, "power asks again without a new dictation");
+            d.Mic();
+            Check(d.Finish() == "Win+H Win+H Enter", "and then it sends: " + d.Typed);
+
+            d = new Desk();
+            d.Mic();
+            d.Box = Desk.Place(200, 201);
+            Call(d.W, "CheckFocus");
+            Check(!d.Power() && d.Status == "not sent: window changed", "says why, after a change of windows: " + StatusOf(d.W));
+            d.Box = Desk.Place(100, 101);
+            Check(!d.Power() && d.Finish() == "Win+H", "and coming back does not send either");
+
+            d = new Desk();
+            d.Mic(); d.Power(); d.Talk(); d.Mic();
+            d.Box = Desk.Place(100, 102);
+            Check(d.Finish() == "Win+H", "another box in the middle of sending: " + d.Typed);
+
+            d = new Desk();
+            d.Mic(); d.Power(); d.Talk(); d.Mic(); d.Mic();
+            Check(d.Finish() == "Win+H", "the mic button cancels: " + d.Typed);
+
+            d = new Desk();
+            d.Mic(); d.Power(); d.Talk(); d.Mic();
+            ((System.Windows.Controls.MenuItem)d.W.ContextMenu.Items[0]).RaiseEvent(new RoutedEventArgs(System.Windows.Controls.MenuItem.ClickEvent));
+            Check(d.Finish() == "Win+H", "so does a pause: " + d.Typed);
+            d.Mic();
+            Check(!d.Power() && d.Typed == "Win+H", "and nothing happens until it is over");
+
+            d = new Desk { Box = Desk.Place(0, 0) };
+            d.Mic();
+            Check(d.Typed == "Win+H" && !d.Power() && d.Status == "not sent: no text box found", "no text box: only voice typing works");
+            d.Mic();
+            Check(d.Typed == "Win+H Win+H" && !((Mic)Field(d.W, "mic")).VoiceTyping, "and it can be turned off there");
+
+            d = new Desk();
+            Set(d.W, "allowedApps", new[] { "notepad" });
+            d.Mic();
+            Check(!d.Power() && d.Status == "not sent: app not allowed", "an app that is not on the list");
+            typeof(Widget).GetMethod("Do", Hidden).Invoke(d.W, new object[] { 1 });
+            Check(d.Finish() == "Win+H" && d.Status == "not sent: app not allowed", "not by a click either");
+
+            d = new Desk();
+            Shortcut.Problem = delegate { return "app runs as admin"; };
+            d.Mic();
+            Check(d.Typed == "" && d.Status == "app runs as admin", "keys that would not arrive are not sent");
+
+            // A long dictation: the two minutes start at its end.
+            d = new Desk();
+            d.Mic();
+            intent = (SubmissionIntent)Field(d.W, "intent");
+            Set(intent, "armedUntil", 1L + (long)typeof(Widget).GetMethod("Now", Reflected.Static | Reflected.NonPublic).Invoke(null, null));
+            Call(d.W, "CheckFocus");
+            Thread.Sleep(5);
+            Check(d.Power() && d.Waiting, "still counts after a long dictation");
+            d = new Desk();
+            d.Mic(); d.Listening(false);
+            Set(Field(d.W, "intent"), "armedUntil", 0L);
+            Call(d.W, "CheckFocus");
+            Check(!d.Power() && d.Status == "not sent: dictate again", "but not long after its end: " + StatusOf(d.W));
+
+            // Enter by hand turns voice typing off, once, also when it is pressed twice.
+            foreach (int gap in new[] { -1, 0, 150 })
+            {
+                d = new Desk();
+                d.Mic();
+                Call(d.W, "AfterEnter");
+                if (gap >= 0) { Thread.Sleep(gap); Call(d.W, "AfterEnter"); }
+                Pump(1000);
+                Check(d.Finish() == "Win+H Win+H" && !((Mic)Field(d.W, "mic")).VoiceTyping, "voice typing is off after Enter, second one after " + gap + " ms: " + d.Typed);
+                Check(!d.Power() && !d.Waiting, "and there is nothing left to send");
+            }
+        }
+        finally
+        {
+            Shortcut.Problem = problem; Shortcut.Insert = insert; Target.Current = current;
+            string folder = Environment.GetEnvironmentVariable("DJI_VIBE_MIC_DATA");
+            if (Directory.Exists(folder)) Directory.Delete(folder, true);
+        }
     }
 
     static byte[] Bytes(string hex) { return Enumerable.Range(0, hex.Length / 2).Select(i => Convert.ToByte(hex.Substring(i * 2, 2), 16)).ToArray(); }
@@ -415,6 +644,17 @@ static class Tests
         intent.Arm(100);
         intent.Power(200, true);
         Check(!intent.Confirm(4200), "expired confirmation");
+        Check(intent.Armed && intent.Power(4300, true) && intent.Confirm(4400), "power can be tapped again after that");
+        intent.Arm(0);
+        intent.Power(119000, true);
+        Check(intent.Confirm(121000), "the four seconds are not cut short");
+        intent.Arm(0);
+        intent.Power(119000, true);
+        Check(!intent.Live(123000) && !intent.Power(123001, true), "but nothing comes after them once the two minutes are over");
+        intent.Arm(0); intent.Extend(100000);
+        Check(intent.Live(219999) && !intent.Live(220000), "counted from the end of the dictation");
+        intent.Extend(230000);
+        Check(!intent.Live(230001), "which cannot bring it back");
         intent.Arm(0);
         Check(!intent.Power(120000, false), "stale arm expires");
         intent.Arm(1000);
@@ -451,6 +691,7 @@ static class Tests
         shot("listening", delegate(Widget w) { w.Sound = speaking; });
         shot("sent", delegate(Widget w) { w.Done = 1; });
         shot("entered", delegate(Widget w) { w.Done = 1; w.Sound = new MicState { Present = true, Listener = "voice typing", Peak = 0.004 }; });
+        shot("confirm", delegate(Widget w) { w.Confirming = true; });
         shot("sending", delegate(Widget w) { w.Sending = true; });
         shot("no-power", delegate(Widget w) { w.PowerReady = false; w.Sound = speaking; });
         shot("not-sent", delegate(Widget w) { w.Message = "not sent: window changed"; });
