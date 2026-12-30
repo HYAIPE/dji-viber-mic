@@ -127,7 +127,7 @@ class Shortcut
     }
 
     // Windows drops keys for a program with more rights than ours, and still says that they were sent.
-    internal static bool Above(int process) { return Level(process) > OwnLevel; }
+    internal static bool Above(int process) { return OwnLevel > 0 && Level(process) > OwnLevel; }
     static readonly int OwnLevel = Level(Own);
 
     // How much Windows trusts a program: 0x2000 is usual, 0x3000 is an administrator's. 0 when it does not tell.
