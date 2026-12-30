@@ -61,6 +61,8 @@ static class Tests
         Console.WriteLine("Probe working set (bytes): " + Process.GetCurrentProcess().WorkingSet64);
         string device = Driver.Device();
         Console.WriteLine("Single supported receiver present: " + (device != null));
+        bool named;
+        if (device != null) Console.WriteLine("Status interface binding: " + Driver.Inspect(device, out named) + ", widget GUID: " + named + ", recovery journal: " + Driver.HasRecovery(device));
         GC.KeepAlive(widget);
         return 0;
     }

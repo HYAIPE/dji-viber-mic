@@ -64,6 +64,7 @@ class PowerButton
         long verifyBy = 0;
         bool expected = false;
         int[] transmitters = null;
+        int[] previousSet = null;
         while (!Closed)
         {
             if (transmitters != null && clock() >= verifyBy)
@@ -74,12 +75,21 @@ class PowerButton
             if (!WinUsb_ReadPipe(usb, 0x86, data, data.Length, out size, IntPtr.Zero))
             {
                 if (Marshal.GetLastWin32Error() == 121) continue; // no data for a second
+                if (transmitters != null) Warning("noise restore unverified");
                 return;
             }
             packets.Add(data, size, delegate(byte[] content)
             {
                 var noise = Status.Noise(content);
                 if (noise == null) return;
+                if (previousSet == null || noise.Count != previousSet.Length || !previousSet.All(noise.ContainsKey))
+                {
+                    if (transmitters != null) Warning("noise restore unverified");
+                    previousSet = noise.Keys.ToArray();
+                    transmitters = null;
+                    presses = new Presses();
+                    Changed();
+                }
                 int current = Volatile.Read(ref revision);
                 if (baseline != current) { presses = new Presses(); transmitters = null; baseline = current; }
                 if (Paused || Closed) { presses = new Presses(); transmitters = null; return; }
@@ -144,7 +154,7 @@ class Presses
 {
     Dictionary<int, bool> last = new Dictionary<int, bool>();
     bool? restoring;
-    long since;
+    long since = -1500;
 
     // Takes noise cancelling per transmitter. After a press, returns how it was before, so that it can be put back. Otherwise null.
     public bool? See(Dictionary<int, bool> noise, long now)
@@ -160,7 +170,7 @@ class Presses
             if (noise.Values.All(x => x == restoring.Value) || now - since > 1500) restoring = null;
             return null;
         }
-        if (!compatible || before == null) return null;
+        if (!compatible || before == null || now - since < 350) return null;
         restoring = before;
         since = now;
         return before;

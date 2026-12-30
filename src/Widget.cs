@@ -502,7 +502,12 @@ partial class Widget : Window
         {
             id = Driver.Device();
             if (id == null) { Say("receiver not found"); return; }
-            remove = Driver.HasRecovery(id) || PowerReady;
+            remove = Driver.HasRecovery(id);
+            if (PowerReady && !remove)
+            {
+                MessageBox.Show(this, "WinUSB is already configured. No previous binding was recorded for this receiver. Review its driver in Device Manager.", AppName);
+                return;
+            }
         }
         catch (Exception e) { MessageBox.Show(this, e.Message, AppName); return; }
         string text = remove ? "Review or restore the previous driver binding for the receiver's status interface."
@@ -620,11 +625,19 @@ partial class Widget : Window
             try
             {
                 Directory.CreateDirectory(DataDir);
-                File.WriteAllText(SettingsFile, new JavaScriptSerializer().Serialize(new
+                string json = new JavaScriptSerializer().Serialize(new
                 {
                     keys = shortcuts.Select(x => x.ToString()).ToArray(), allowedApps = allowedApps, confirmPower = confirmPower, paused = paused, stop = stopAfterEnter, view = View, tint = tintLevel,
                     left = anchorX, top = anchorY, right = anchorRight, bottom = anchorBottom,
-                }));
+                });
+                string temporary = SettingsFile + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                try
+                {
+                    File.WriteAllText(temporary, json);
+                    if (File.Exists(SettingsFile)) File.Replace(temporary, SettingsFile, null);
+                    else File.Move(temporary, SettingsFile);
+                }
+                finally { if (File.Exists(temporary)) File.Delete(temporary); }
             }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }

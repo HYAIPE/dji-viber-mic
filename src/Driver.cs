@@ -72,7 +72,7 @@ static class Driver
         return present && binding == Binding.Unbound && !named;
     }
 
-    static Binding Inspect(string id, out bool named)
+    internal static Binding Inspect(string id, out bool named)
     {
         using (var device = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Enum\" + id))
         {
