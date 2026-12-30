@@ -13,15 +13,26 @@
 pnputil /enum-devices /connected /deviceid "USB\VID_2CA3&PID_4011&MI_06" /ids
 ```
 
+## What the widget shows
+
+| Not set up yet | No receiver | Another microphone |
+| --- | --- | --- |
+| ![The power button is not set up](before-setup.png) | ![The receiver is not plugged in](no-receiver.png) | ![Windows uses another microphone](other-mic.png) |
+| Without the power button, say "press enter" or click the Enter row. | Plug the receiver in. The widget finds it by itself. | Click the yellow line and choose **Wireless Mic Rx**. |
+
 ## Dictation and focus
 
 - **check Windows voice typing**: select Wireless Mic Rx as default input, verify Windows microphone permissions and internet availability, click a blank document and try Win+H manually. Finish any competing audio session. The widget uses the TextInputHost session as a hint. Slow recognition or an interrupted connection can leave text incomplete.
-- **mic button to confirm**: press the transmitter's link button once within four seconds. The prompt shows for as long as a press would send. Pausing, focusing another target, a manual Enter or a connection change can cancel. Restart dictation to re-arm. Control handles do not identify individual browser fields, terminal tabs or editor panes reliably.
+- **mic button to confirm**: press the transmitter's link button once within four seconds. The prompt shows for as long as a press would send. Pausing, focusing another target, a manual Enter or a connection change can cancel. After four seconds, tap power again to get the prompt back. After a cancellation, restart dictation to re-arm. Control handles do not identify individual browser fields, terminal tabs or editor panes reliably.
+- **not sent: window changed**, **dictate again**, **no text box found** or **app not allowed**: the tap reached the widget, but the text box from the dictation is no longer in front, the dictation ended over two minutes ago, Windows reports no text box, or the app is not on your list. Noise cancelling then changes as it does without the widget. Tap power once more to change it back.
+- **app runs as admin**: Windows drops keys that an ordinary program sends to it. Use a window that was not started as administrator.
+- **a key is held** or **click in a text box first**: let go of Ctrl, Alt, Shift and Windows, or click in the app you want to type in.
 - **focus monitor unavailable**, **restart the widget** or **Windows refused it**: restart the widget and use an ordinary, non-elevated test editor. Check for held modifiers. The widget cannot inspect the destination's result.
 - **noise restore unverified** or **noise restore write failed**: check each transmitter's setting with the widget paused. A full USB write is only transport evidence. The next matching status from the same transmitter set provides readback. Partial or missing readback leaves restoration uncertain. Received status has no reliable origin or per-transmitter restore acknowledgement.
+- Two power taps within about a third of a second count as one, which can leave noise cancelling switched. Tap power once and wait for the prompt.
 - Keyboard volume keys normally pass immediately. Windows' low-level hook supplies no originating device handle. A physical key very close to a matching HID edge can still correlate incorrectly. An early receiver event may adjust system volume.
 - Custom shortcuts send the configured combination. Session-based settling and automatic stop are specific to Windows voice typing. Other dictation apps may need extra time to finish.
 
 ## Restrict submission to selected applications
 
-Close the widget and edit `data/widget.json`. Add `"allowedApps": ["notepad", "Code", "WindowsTerminal"]` to the existing JSON object. Use exact process names without `.exe`, matching case-insensitively. An empty list permits eligible foreground processes. The process-name check also excludes foreground names beginning with DJI. A browser-hosted configuration tool shares the browser process, so pause before changing receiver settings. If the file or its allowlist cannot be read, the widget shows **check widget.json**, sends nothing and leaves the file unchanged. Correct the file, or remove it to restore defaults, and restart the widget.
+Close the widget and edit `data/widget.json`. Add `"allowedApps": ["notepad", "Code", "WindowsTerminal"]` to the existing JSON object. Use process names as in Task Manager's **Details** tab. Upper and lower case and `.exe` make no difference. An empty list permits eligible foreground processes. The process-name check also excludes foreground names beginning with DJI. A browser-hosted configuration tool shares the browser process, so pause before changing receiver settings. If the file or its allowlist cannot be read, the widget shows **check widget.json**, sends nothing and leaves the file unchanged. Correct the file, or remove it to restore defaults, and restart the widget.

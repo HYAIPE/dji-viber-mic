@@ -10,6 +10,13 @@
 - Show the confirmation prompt for exactly as long as a mic tap would send.
 - Swallow only the volume keys that the receiver reported, including receivers that report both.
 - Send nothing while `data/widget.json` or its allowlist cannot be read, and leave the file for repair.
+- Read `allowedApps` in any upper or lower case, with or without `.exe`.
+- Let the mic button turn voice typing on and off without a recognized text box, and recognize classic console windows as one.
+- Switch noise cancelling back after a repeated power tap as well.
+- Let power ask again after a missed confirmation, and count the two minutes from the end of the dictation.
+- Say why a power tap did not send, and when an app runs as administrator.
+- Ignore focus reports from windows that are not in front, such as the voice typing bar.
+- Turn voice typing off after a double Enter too.
 - Add Windows build, test, release packaging and compatibility documentation.
 
 Previous audit and source baseline: `a9e904e`.

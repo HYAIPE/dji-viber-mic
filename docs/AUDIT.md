@@ -37,9 +37,33 @@ Fresh native build in a temporary directory. 77 checks passed and zero failed wi
 | P1 keyboard | No deliberate wait in the volume hook. Consume one bounded edge for each volume key the receiver reported, pass unattributed input, verify recorder foreground, explicitly unhook at shutdown and disable actions on detected failure. Attempt release of held keys after partial insertion. | Low-level keyboard events lack device identity. Same-key collisions and Windows silently removing a timed-out hook remain possible. A failed cleanup injection also needs user recovery. |
 | P1 dictation/state | Observe TextInputHost, refresh unavailable endpoints, require a seen Windows session before physical power submission, guard stop before injection, serialize pending actions and write settings atomically. | An observed session does not prove final recognition. Permissions, connectivity, different audio providers and transient device changes need interactive testing. |
 | P1 test isolation | Removed live injection from automated tests. Test ordered events, partial insertion, timing, guarded callbacks and status fixtures. | No evidence of delivery to applications from these tests. |
-| P2 native interop and packaging | Restrict native DLL search to System32, retry failed audio-service activation, release device resources and build with warnings as errors. Pin CI actions and assemble a verified source/binary ZIP. | Compiled review is x64-host evidence. ARM64, hosted CI, leak/handle trends and extended runtime remain pending. |
+| P2 native interop and packaging | Restrict native DLL search to System32, retry failed audio-service activation, release device resources and build with warnings as errors. Pin CI actions and assemble a verified source/binary ZIP. | Compiled review is x64-host evidence. ARM64, leak and handle trends during use and extended runtime remain pending. |
+
+## Follow-up audit, December 30, 2026
+
+Source, history, repository settings and the installed copy were read again at `3e8c655`. All fork commits use the maintainer's GitHub noreply address. No secret, personal path or private address was found in them. The inherited history is identical to upstream at `60aa228`. The pinned GitHub Actions matched their official tags. Microsoft Defender found no threats in the project folder, including the built executables. The running widget had no TCP connection and no UDP endpoint.
+
+| Finding at `3e8c655` | Change |
+| --- | --- |
+| Tapping power again while the widget asked or sent left noise cancelling switched. | The tap counts as one for the widget and is taken back as well. |
+| A missed confirmation used up the dictation. The next power tap did nothing and said nothing. | Power asks again within the original limit. |
+| The two minutes ran from the first tap, so a longer dictation could not be sent. | They run from the end of the dictation. |
+| Losing the target was silent. | The next power tap says why nothing was sent. |
+| The mic button did nothing without a recognized text box, so voice typing could not be turned off there either. | It always works. Only sending needs a text box. |
+| Windows names a thread without focus information for classic console windows, so no text box was found in them. Measured with `conhost.exe`. | Ask for the thread in front instead. Measured again, and found. |
+| Any focus report from any window disarmed the widget. Windows' own voice typing bar may send such reports. | Only reports from the window in front count. A change of windows is still noticed separately. |
+| Windows drops keys for programs with more rights and reports success, so the widget showed a sent shortcut. | Compare integrity levels first, and say so. |
+| The second of two quick Enters stopped the first from turning voice typing off, then gave up itself. | The last one waits for its turn. |
+| `allowedapps`, `null` or `notepad.exe` in the settings meant every app, or none. | Read names in any case, with or without `.exe`. Anything unclear blocks sending. |
+| The README picture showed sending without the confirmation. | It shows the confirmation, using a picture of the current widget. |
+| Issues and private vulnerability reporting were off, so both reporting routes failed. | Both are on. |
+| The workflow used actions for a retired Node.js version. | Current versions, pinned by commit. |
+
+Each of the changed rules that can be tested without hardware was broken again on purpose. The suite failed every time, and only in the matching checks. The console and integrity checks were run against real windows and programs on this computer. Nothing here was tried with a transmitter in hand.
 
 ## Performance evidence
+
+The installed build of `3e8c655` ran for 4 hours and 41 minutes, mostly idle. It used 149 seconds of processor time, about 0.9% of one core, with 1,543 handles and 64 MB of working set at the end.
 
 One isolated candidate probe constructed the WPF widget in 148 ms, used 41,439,232 bytes of working set and executed 100,000 unmatched volume-policy calls in 3 ms. This excludes a visible window, physical button delivery, scheduling and the real keyboard hook. The running user's widget and attached driver were left alone. Idle/dictating CPU, full launch, button-to-action latency, reconnection and soak measurements are pending. See [testing](TESTING.md).
 
