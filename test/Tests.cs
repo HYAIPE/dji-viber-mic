@@ -36,6 +36,9 @@ static class Tests
         SentKeys();
         IntentAndRecovery();
         SubmissionSequence();
+        var failedGuard = new VolumeGuard(delegate { return 0; });
+        var failedHook = new KeyboardHook(failedGuard);
+        Check(!failedHook.Start(delegate { return IntPtr.Zero; }) && !failedGuard.Swallow(0xAF, true), "hook installation failure leaves keyboard usable");
         foreach (string reason in new[] { "paused", "window changed", "target closed", "receiver disconnected", "hook unavailable" })
         {
             bool injected = false;

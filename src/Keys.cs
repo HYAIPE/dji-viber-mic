@@ -156,6 +156,11 @@ class KeyboardHook
     public Action Failed = delegate { };
     public bool Start()
     {
+        return Start(delegate { return SetWindowsHookEx(13, callback, GetModuleHandle(null), 0); });
+    }
+
+    internal bool Start(Func<IntPtr> install)
+    {
         bool ok = false;
         var ready = new ManualResetEvent(false);
         new Thread(delegate()
@@ -164,9 +169,10 @@ class KeyboardHook
             var message = new byte[64];
             nativeThread = GetCurrentThreadId();
             PeekMessage(message, IntPtr.Zero, 0, 0, 0);
-            var installed = SetWindowsHookEx(13, callback, GetModuleHandle(null), 0);
-            ok = installed != IntPtr.Zero;
-            ready.Set();
+            IntPtr installed = IntPtr.Zero;
+            try { installed = install(); ok = installed != IntPtr.Zero; }
+            catch (System.ComponentModel.Win32Exception) { ok = false; }
+            finally { ready.Set(); }
             if (!ok) return;
             try { while (GetMessage(message, IntPtr.Zero, 0, 0) > 0) { } }
             finally { UnhookWindowsHookEx(installed); if (!closing) Failed(); }
