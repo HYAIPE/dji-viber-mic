@@ -17,10 +17,12 @@ using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
 
+[assembly: DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+[assembly: AssemblyInformationalVersion("1.0.0-alpha.1")]
 [assembly: AssemblyTitle("DJI Vibe Mic")]
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 
-class Widget : Window
+partial class Widget : Window
 {
     const string AppName = "DJI Vibe Mic";
     static readonly string DataDir = Environment.GetEnvironmentVariable("DJI_VIBE_MIC_DATA") ?? Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "data");
@@ -39,8 +41,7 @@ class Widget : Window
     readonly PowerButton power = new PowerButton(Now);
     readonly Shortcut[] shortcuts = Defaults.Select(Shortcut.Parse).ToArray();
     volatile bool paused, sending, stopping, stopAfterEnter = true;
-    volatile string stay; // why not to send after all, "" when it has been sent already
-    bool hookFailed;
+    volatile bool hookFailed;
 
     // What the widget shows. Set directly by the tests.
     internal bool Attached;
@@ -65,10 +66,10 @@ class Widget : Window
     [STAThread]
     static int Main(string[] args)
     {
-        if (args.Length == 1 && (args[0] == "--add-power-button" || args[0] == "--remove-power-button"))
+        if (args.Length == 2 && (args[0] == "--add-power-button" || args[0] == "--remove-power-button"))
         {
             // Started by the menu, with administrator rights.
-            string problem = args[0] == "--add-power-button" ? Driver.Install() : Driver.Remove();
+            string problem = Driver.Change(args[1], args[0] == "--remove-power-button");
             if (problem != null) MessageBox.Show(problem, AppName);
             return problem == null ? 0 : 1;
         }
@@ -116,97 +117,30 @@ class Widget : Window
     // Connects the button. A press is handled off the window's thread, so drawing cannot delay it.
     void Listen()
     {
-        guard.SetActive(!paused);
+        guard.SetActive(false);
         power.Paused = paused;
+        hook.Failed = delegate { hookFailed = true; guard.SetActive(false); Interlocked.Increment(ref generation); Show(delegate { }); };
         hookFailed = !hook.Start();
         receiver.Pressed = delegate { if (!paused) Press(); };
-        receiver.Changed = delegate { Show(delegate { Attached = receiver.Attached; }); };
+        receiver.Changed = delegate { lock (actions) { Cancel(); guard.SetActive(receiver.Attached && !paused && !hookFailed); } Show(delegate { Attached = receiver.Attached; }); };
         hook.Enter = AfterEnter;
         power.Pressed = SendNow;
-        power.Changed = delegate { Show(delegate { PowerReady = power.Ready; }); };
+        power.Changed = delegate { lock (actions) Cancel(); Show(delegate { PowerReady = power.Ready; }); };
+        power.Warning = delegate(string warning) { lock (actions) Cancel(); Say(warning); };
         receiver.Start();
         power.Start();
         mic.Start();
 
-        SourceInitialized += delegate { StayOutOfTheWay(); };
+        SourceInitialized += delegate { StayOutOfTheWay(); WatchFocus(); };
         Loaded += delegate { Place(); };
         SizeChanged += delegate { if (IsLoaded) KeepOnScreen(); };
         DpiChanged += delegate { Dispatcher.BeginInvoke(new Action(KeepOnScreen)); };
         Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnDisplayChanged;
-        Closed += delegate { Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnDisplayChanged; };
+        Closed += delegate { lock (actions) { paused = true; Cancel(); power.Closed = true; } StopFocus(); hook.Stop(); Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnDisplayChanged; };
         MouseLeftButtonDown += OnPress;
         Every(0.09, Tick);
         Every(0.18, Animate);
         Every(2, StayOnTop);
-    }
-
-    // The mic button. Called on the receiver's thread.
-    void Press()
-    {
-        if (sending) stay = "stopped";
-        else if (!stopping) Do(0); // when it is about to be turned off, another press would turn it on again
-    }
-
-    // The power button. Called on the thread that reads it, which must go on quickly.
-    void SendNow()
-    {
-        if (paused || sending || stopping) return;
-        bool on = mic.VoiceTyping;
-        int rest = Send.Rest(on, mic.SinceVoice);
-        if (rest == 0) { Do(1); return; }
-        // Right after the mic button, voice typing is already ending, and the keys would turn it on again.
-        bool ending = Now() - Interlocked.Read(ref toggled) < 450;
-        stay = null;
-        sending = true;
-        Show(delegate { Sending = true; });
-        ThreadPool.QueueUserWorkItem(delegate
-        {
-            var target = Target.Current();
-            Func<bool> listening = delegate { return mic.VoiceTyping; };
-            Func<string> changed = delegate { return stay ?? (target.Left ? "window changed" : null); };
-            string problem = on && !ending ? Send.Pause(listening, delegate { return mic.SinceLoud; }, changed, Thread.Sleep) : null;
-            string held = Shortcut.Problem();
-            // The mic goes off in any case, but it may have stopped by itself.
-            if (on && !ending && held == null && listening() && !Toggle()) held = Refused;
-            problem = problem ?? held ?? Send.Wait(rest, listening, changed, Thread.Sleep);
-            sending = false;
-            Show(delegate { Sending = false; });
-            if (problem == null) Do(1); else if (problem != "") Say("not sent: " + problem);
-        });
-    }
-
-    // Enter was pressed, by hand, by voice typing or by the widget. Called on the hook's thread, among others.
-    void AfterEnter()
-    {
-        if (sending) { stay = ""; return; } // sent by hand in the meantime
-        if (!stopAfterEnter || paused || stopping || !mic.VoiceTyping) return;
-        stopping = true;
-        Flash(1);
-        ThreadPool.QueueUserWorkItem(delegate
-        {
-            string problem = Stop.Wait(delegate { return mic.VoiceTyping; }, Shortcut.Problem, Thread.Sleep);
-            if (problem == null && !Toggle()) problem = Refused;
-            stopping = false;
-            if (!string.IsNullOrEmpty(problem)) Say("mic still on: " + problem);
-        });
-    }
-
-    const string Refused = "Windows refused it";
-    long toggled = -10000; // when voice typing was last turned on or off
-
-    bool Toggle()
-    {
-        Interlocked.Exchange(ref toggled, Now());
-        return shortcuts[0].Send();
-    }
-
-    void Do(int i)
-    {
-        string problem = Shortcut.Problem();
-        if (problem == null && !(i == 0 ? Toggle() : shortcuts[i].Send())) problem = Refused;
-        if (problem != null) { Say("not sent: " + problem); return; }
-        Flash(i);
-        if (i == 1) AfterEnter(); // the hook leaves out our own keys
     }
 
     void Show(Action change) { Dispatcher.BeginInvoke(DispatcherPriority.Render, new Action(delegate { change(); Draw(); })); }
@@ -222,6 +156,7 @@ class Widget : Window
 
     void Tick()
     {
+        CheckFocus();
         var old = Sound;
         Sound = mic.State;
         bool redraw = old.Present != Sound.Present || old.Other != Sound.Other || old.Listener != Sound.Listener;
@@ -485,6 +420,7 @@ class Widget : Window
             dialog.Left = Math.Max(area.Left, Math.Min(Left + 12, area.Right - dialog.ActualWidth));
             dialog.Top = Math.Max(area.Top, Math.Min(Top + 40, area.Bottom - dialog.ActualHeight));
             dialog.Activate();
+            hook.RecorderWindow = new WindowInteropHelper(dialog).Handle;
             // The hook gets the keys before Windows does, so Win+H can be chosen without opening voice typing.
             hook.Recorder = delegate(int key, bool down)
             {
@@ -517,13 +453,14 @@ class Widget : Window
         };
         var pause = add(menu, "Pause", delegate
         {
-            paused = !paused;
-            guard.SetActive(!paused); // while paused, the buttons do what they normally do
+            lock (actions) { paused = !paused; Cancel(); }
+            guard.SetActive(!paused && receiver.Attached && !hookFailed); // while paused, the buttons do what they normally do
             power.Paused = paused;
             SaveSettings();
             Draw();
         });
         var button = add(menu, "Power button presses Enter", TogglePower);
+        var confirm = add(menu, "Confirm power with mic button", delegate { lock (actions) { confirmPower = !confirmPower; Cancel(); } SaveSettings(); });
         var stop = add(menu, "Mic off after Enter", delegate { stopAfterEnter = !stopAfterEnter; SaveSettings(); });
         var change = add(menu, "Change keys", null);
         for (int i = 0; i < Actions.Length; i++) { int n = i; add(change, Actions[n], delegate { Dispatcher.BeginInvoke(new Action(delegate { Change(n); })); }); }
@@ -539,6 +476,8 @@ class Widget : Window
         add(menu, "Close widget", Close);
         menu.Opened += delegate
         {
+            lock (actions) Cancel();
+            confirm.IsChecked = confirmPower;
             pause.IsChecked = paused;
             stop.IsChecked = stopAfterEnter;
             button.IsChecked = PowerReady;
@@ -557,17 +496,27 @@ class Widget : Window
     // Windows needs a driver to read the power button. It is one of its own, so nothing is downloaded.
     internal void TogglePower()
     {
-        string text = PowerReady
-            ? "This removes the driver for the power button again. The button then only switches noise cancelling.\n\nWindows will ask for permission."
-            : "A short press of the mic's power button will press Enter. Noise cancelling stays as it is.\n\nFor this, Windows needs a driver for the receiver's status channel. The widget sets up WinUSB, "
-              + "which is made by Microsoft and comes with Windows. The sound and the mic button are not touched.\n\nWindows will ask for permission.";
-        if (MessageBox.Show(this, text, AppName, MessageBoxButton.OKCancel) != MessageBoxResult.OK) return;
-        var start = new ProcessStartInfo(Assembly.GetExecutingAssembly().Location, PowerReady ? "--remove-power-button" : "--add-power-button") { Verb = "runas" };
-        power.Closed = true; // Windows cannot remove a driver that is in use
+        string id;
+        bool remove;
+        try
+        {
+            id = Driver.Device();
+            if (id == null) { Say("receiver not found"); return; }
+            remove = Driver.HasRecovery(id) || PowerReady;
+        }
+        catch (Exception e) { MessageBox.Show(this, e.Message, AppName); return; }
+        string text = remove ? "Review or restore the previous driver binding for the receiver's status interface."
+            : "Assign Microsoft's inbox WinUSB driver to the receiver's unbound status interface. Power-button submission uses noise-cancelling changes.";
+        if (MessageBox.Show(this, text + "\n\n" + id + "\n\nWindows will ask for administrator permission.", AppName, MessageBoxButton.OKCancel) != MessageBoxResult.OK) return;
+        var start = new ProcessStartInfo(Assembly.GetExecutingAssembly().Location, (remove ? "--remove-power-button" : "--add-power-button") + " \"" + id + "\"") { Verb = "runas" };
+        lock (actions) { Cancel(); power.Closed = true; }
         ThreadPool.QueueUserWorkItem(delegate
         {
-            try { using (var p = Process.Start(start)) p.WaitForExit(); }
-            catch (System.ComponentModel.Win32Exception) { /* the answer was no */ }
+            try { for (int i = 0; power.Ready && i < 30; i++) Thread.Sleep(100);
+                if (power.Ready) { Say("receiver channel is busy"); return; }
+                using (var p = Process.Start(start)) { p.WaitForExit(); if (p.ExitCode != 0) Say("check driver setup"); }
+            }
+            catch (System.ComponentModel.Win32Exception e) { Say(e.NativeErrorCode == 1223 ? "setup cancelled" : "could not start setup"); }
             finally { power.Closed = false; }
         });
     }
@@ -643,6 +592,11 @@ class Widget : Window
             var s = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(File.ReadAllText(SettingsFile));
             // Something can be missing in a file of another version.
             Func<string, object, object> get = delegate(string name, object otherwise) { object value; return s.TryGetValue(name, out value) && value != null ? value : otherwise; };
+            var apps = get("allowedApps", new string[0]) as System.Collections.IList;
+            if (apps == null || apps.Cast<object>().Any(x => !(x is string) || string.IsNullOrWhiteSpace((string)x)))
+                allowedApps = new[] { "<invalid allowlist>" };
+            else allowedApps = apps.Cast<string>().ToArray();
+            confirmPower = (bool)get("confirmPower", true);
             var keys = ((System.Collections.IEnumerable)get("keys", Defaults)).Cast<string>().ToArray();
             for (int i = 0; i < Math.Min(keys.Length, shortcuts.Length); i++) shortcuts[i] = Shortcut.Parse(keys[i]) ?? shortcuts[i];
             paused = (bool)get("paused", paused);
@@ -653,6 +607,7 @@ class Widget : Window
             anchorBottom = (bool)s["bottom"];
             anchorY = Convert.ToDouble(s["top"]);
             anchorX = Convert.ToDouble(s["left"]);
+            if (double.IsInfinity(anchorX) || double.IsInfinity(anchorY) || double.IsNaN(anchorY)) anchorX = double.NaN;
         }
         catch (Exception) { /* first start, or an unreadable file: use the defaults */ }
     }
@@ -667,7 +622,7 @@ class Widget : Window
                 Directory.CreateDirectory(DataDir);
                 File.WriteAllText(SettingsFile, new JavaScriptSerializer().Serialize(new
                 {
-                    keys = shortcuts.Select(x => x.ToString()).ToArray(), paused = paused, stop = stopAfterEnter, view = View, tint = tintLevel,
+                    keys = shortcuts.Select(x => x.ToString()).ToArray(), allowedApps = allowedApps, confirmPower = confirmPower, paused = paused, stop = stopAfterEnter, view = View, tint = tintLevel,
                     left = anchorX, top = anchorY, right = anchorRight, bottom = anchorBottom,
                 }));
             }

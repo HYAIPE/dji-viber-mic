@@ -35,7 +35,7 @@ class Mic
 
     void Run()
     {
-        var devices = (IDevices)(object)new DeviceEnumerator();
+        IDevices devices = null;
         IDevice mic = null, standard = null;
         string other = null, listener = null;
         int devicesAge = Old, listenerAge = Old; // milliseconds since they were looked up
@@ -43,10 +43,11 @@ class Mic
         {
             try
             {
+                if (devices == null) devices = (IDevices)(object)new DeviceEnumerator();
                 if (devicesAge >= 3000)
                 {
                     devicesAge = 0;
-                    Release(mic); Release(standard);
+                    Release(mic); mic = null; Release(standard); standard = null;
                     mic = Find(devices);
                     standard = null;
                     devices.GetDefault(1, 0, out standard);
@@ -62,7 +63,7 @@ class Mic
                 state = new MicState { Present = mic != null, Other = other, Listener = listener, Peak = listener == null || mic == null ? 0 : PeakOf(mic) };
                 if (state.Peak > Loud) Interlocked.Exchange(ref lastLoud, Watch.ElapsedMilliseconds);
             }
-            catch (Exception) { state = new MicState(); devicesAge = listenerAge = Old; Thread.Sleep(1000); } // unplugged at the wrong moment
+            catch (Exception) { listener = other = null; Release(devices); devices = null; state = new MicState(); devicesAge = listenerAge = Old; Thread.Sleep(1000); } // unplugged at the wrong moment
             // The level only has to move while something listens.
             int pause = listener == null ? 400 : 80;
             Thread.Sleep(pause);

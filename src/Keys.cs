@@ -78,14 +78,19 @@ class Shortcut
 
     public bool Send()
     {
+        var events = Events();
+        return SendInput(events.Length, events, Marshal.SizeOf(typeof(Input))) == events.Length;
+    }
+
+    internal Input[] Events()
+    {
         var down = new List<int>();
         if (Win) down.Add(0x5B);
         if (Ctrl) down.Add(0xA2);
         if (Alt) down.Add(0xA4);
         if (Shift) down.Add(0xA0);
         down.Add(Key);
-        var events = down.Select(k => Event(k, false)).Concat(Enumerable.Reverse(down).Select(k => Event(k, true))).ToArray();
-        return SendInput(events.Length, events, Marshal.SizeOf(typeof(Input))) == events.Length;
+        return down.Select(k => Event(k, false)).Concat(Enumerable.Reverse(down).Select(k => Event(k, true))).ToArray();
     }
 
     static readonly int Own = System.Diagnostics.Process.GetCurrentProcess().Id;
@@ -108,7 +113,7 @@ class Shortcut
 
     // INPUT with its keyboard part. The first field is pointer sized for alignment, the padding makes up for the larger mouse part.
     [StructLayout(LayoutKind.Sequential)]
-    struct Input { public IntPtr Type; public ushort Key, Scan; public int Flags, Time; public IntPtr Extra; public int Padding1, Padding2; }
+    internal struct Input { public IntPtr Type; public ushort Key, Scan; public int Flags, Time; public IntPtr Extra; public int Padding1, Padding2; }
     [DllImport("user32.dll", SetLastError = true)] static extern int SendInput(int count, Input[] events, int size);
     [DllImport("user32.dll")] static extern int MapVirtualKey(int code, int type);
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
@@ -125,12 +130,13 @@ class KeyboardHook
     // While set, keys go here instead of to the computer. Used to choose a new shortcut.
     public volatile Action<int, bool> Recorder;
     // For tests: sees our own events and may keep them from the computer.
-    internal volatile Func<int, bool, bool> OwnKeys;
+    public IntPtr RecorderWindow;
     Callback callback; // keeps the delegate alive
 
     public KeyboardHook(VolumeGuard guard) { this.guard = guard; }
 
     // Returns false when Windows refuses the hook.
+    public Action Failed = delegate { };
     public bool Start()
     {
         bool ok = false;
@@ -138,26 +144,48 @@ class KeyboardHook
         new Thread(delegate()
         {
             callback = OnKey;
-            ok = SetWindowsHookEx(13, callback, GetModuleHandle(null), 0) != IntPtr.Zero;
-            ready.Set();
             var message = new byte[64];
-            while (ok && GetMessage(message, IntPtr.Zero, 0, 0) > 0) { }
+            nativeThread = GetCurrentThreadId();
+            PeekMessage(message, IntPtr.Zero, 0, 0, 0);
+            var installed = SetWindowsHookEx(13, callback, GetModuleHandle(null), 0);
+            ok = installed != IntPtr.Zero;
+            ready.Set();
+            if (!ok) return;
+            try { while (GetMessage(message, IntPtr.Zero, 0, 0) > 0) { } }
+            finally { UnhookWindowsHookEx(installed); if (!closing) Failed(); }
         }) { IsBackground = true, Priority = ThreadPriority.Highest, Name = "Keyboard hook" }.Start();
         ready.WaitOne();
+        ready.Dispose();
         return ok;
     }
 
+    volatile bool closing;
+    uint nativeThread;
+    internal void Stop()
+    {
+        closing = true;
+        if (nativeThread != 0) PostThreadMessage(nativeThread, 0x12, IntPtr.Zero, IntPtr.Zero);
+    }
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+    [DllImport("user32.dll")] static extern bool PeekMessage(byte[] m, IntPtr h, uint first, uint last, uint remove);
+    [DllImport("user32.dll")] static extern bool PostThreadMessage(uint thread, uint message, IntPtr w, IntPtr l);
+    [DllImport("user32.dll")] static extern bool UnhookWindowsHookEx(IntPtr hook);
+
     IntPtr OnKey(int code, IntPtr message, IntPtr data)
+    {
+        try { return HandleKey(code, message, data); }
+        catch (Exception) { return CallNextHookEx(IntPtr.Zero, code, message, data); }
+    }
+
+    IntPtr HandleKey(int code, IntPtr message, IntPtr data)
     {
         if (code == 0)
         {
             int key = Marshal.ReadInt32(data);
             bool down = message.ToInt32() == 0x100 || message.ToInt32() == 0x104;
             if (Marshal.ReadIntPtr(data, 16) == Shortcut.Tag)
-            {
-                var own = OwnKeys;
-                if (own != null && own(key, down)) return new IntPtr(1);
-            }
+                return CallNextHookEx(IntPtr.Zero, code, message, data);
             else if (key == 0xAE || key == 0xAF)
             {
                 if (guard.Swallow(key, down)) return new IntPtr(1);
@@ -165,7 +193,7 @@ class KeyboardHook
             else
             {
                 var recorder = Recorder;
-                if (recorder != null) { recorder(key, down); return new IntPtr(1); }
+                if (recorder != null && RecorderWindow != IntPtr.Zero && RecorderWindow == GetForegroundWindow()) { recorder(key, down); return new IntPtr(1); }
                 var enter = Enter;
                 if (key == 0x0D && down && enter != null && GetAsyncKeyState(0x10) >= 0) enter();
             }

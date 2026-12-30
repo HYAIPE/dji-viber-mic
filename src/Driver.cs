@@ -7,6 +7,9 @@ using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
+using Microsoft.Win32;
+using System.Linq;
+using System.Threading;
 
 static class Driver
 {
@@ -19,25 +22,104 @@ static class Driver
     {
         var none = Guid.Empty;
         var set = SetupDiGetClassDevs(ref none, "USB", IntPtr.Zero, 6); // present devices of any class
-        if (set == Bad) return null;
+        if (set == Bad) throw new IOException(Error("enumerate USB devices"));
         try
         {
             var device = new DeviceInfo { Size = Marshal.SizeOf(typeof(DeviceInfo)) };
+            string match = null;
             for (int i = 0; SetupDiEnumDeviceInfo(set, i, ref device); i++)
             {
                 var id = new StringBuilder(300);
-                if (SetupDiGetDeviceInstanceId(set, ref device, id, id.Capacity, IntPtr.Zero) && id.ToString().StartsWith(Hardware + "\\", StringComparison.OrdinalIgnoreCase)) return id.ToString();
+                if (!SetupDiGetDeviceInstanceId(set, ref device, id, id.Capacity, IntPtr.Zero)) throw new IOException(Error("identify the device"));
+                if (!IsReceiver(id.ToString())) continue;
+                if (match != null) throw new IOException("Connect only one supported receiver and try again.");
+                match = id.ToString();
             }
-            return null;
+            if (Marshal.GetLastWin32Error() != 259) throw new IOException(Error("finish USB enumeration"));
+            return match;
         }
         finally { SetupDiDestroyDeviceInfoList(set); }
     }
 
-    // Needs administrator rights. Returns what went wrong, or null.
-    public static string Install()
+    const string Journal = @"SOFTWARE\DJI Vibe Mic\Driver recovery\";
+    internal static bool IsReceiver(string id)
     {
-        string id = Device();
-        if (id == null) return "The receiver was not found.";
+        if (id == null || !id.StartsWith(Hardware + "\\", StringComparison.OrdinalIgnoreCase)) return false;
+        string suffix = id.Substring(Hardware.Length + 1);
+        return suffix.Length > 0 && suffix.All(c => char.IsLetterOrDigit(c) || c == '&' || c == '_' || c == '-');
+    }
+
+    internal static bool HasRecovery(string id)
+    {
+        if (!IsReceiver(id)) return false;
+        using (var key = Registry.LocalMachine.OpenSubKey(Journal + id))
+            return key != null && Equals(key.GetValue("Original"), "unbound");
+    }
+
+    internal enum Binding { Unbound, Ours, Other }
+
+    internal static string Preflight(Binding binding, bool named, bool recorded, bool remove)
+    {
+        if (binding == Binding.Other) return "Existing driver or interface settings found. Setup made no changes.";
+        if (remove) return recorded ? null : "No previous binding recorded. Review this receiver in Device Manager.";
+        if (binding == Binding.Ours) return "Receiver already uses WinUSB.";
+        if (recorded || named) return "Previous setup detected. Use recovery before installing.";
+        return null;
+    }
+
+    internal static bool Restored(bool present, Binding binding, bool named)
+    {
+        return present && binding == Binding.Unbound && !named;
+    }
+
+    static Binding Inspect(string id, out bool named)
+    {
+        using (var device = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Enum\" + id))
+        {
+            if (device == null || !((device.GetValue("HardwareID") as string[]) ?? new string[0]).Contains(Hardware, StringComparer.OrdinalIgnoreCase))
+                throw new IOException("Receiver identity could not be verified. Reconnect it to the same USB port.");
+            using (var parameters = device.OpenSubKey("Device Parameters"))
+            {
+                object value = parameters == null ? null : parameters.GetValue("DeviceInterfaceGUIDs");
+                var names = value as string[];
+                named = names != null && names.Length == 1 && string.Equals(names[0], Channel.ToString("B"), StringComparison.OrdinalIgnoreCase);
+                if (value != null && !named) return Binding.Other;
+            }
+            string service = device.GetValue("Service") as string, driver = device.GetValue("Driver") as string;
+            if (service == null && driver == null) return Binding.Unbound;
+            if (!string.Equals(service, "WinUSB", StringComparison.OrdinalIgnoreCase) || driver == null || !named) return Binding.Other;
+            using (var software = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Class\" + driver))
+                return software != null && string.Equals(software.GetValue("InfPath") as string, "winusb.inf", StringComparison.OrdinalIgnoreCase) ? Binding.Ours : Binding.Other;
+        }
+    }
+
+    public static string Change(string id, bool remove)
+    {
+        try
+        {
+            using (var mutex = new Mutex(false, @"Global\DjiVibeMicDriverChange"))
+            {
+                try { if (!mutex.WaitOne(0)) return "Another driver change is running."; }
+                catch (AbandonedMutexException) { }
+                try
+                {
+                    if (!IsReceiver(id) || !string.Equals(Device(), id, StringComparison.OrdinalIgnoreCase)) return "Receiver changed. Reopen setup.";
+                    bool named;
+                    var binding = Inspect(id, out named);
+                    string problem = Preflight(binding, named, HasRecovery(id), remove);
+                    if (problem != null) return problem;
+                    if (remove) return Remove(id, binding, named);
+                    using (var key = Registry.LocalMachine.CreateSubKey(Journal + id)) { key.SetValue("Original", "unbound"); key.Flush(); }
+                    return Install(id);
+                }
+                finally { mutex.ReleaseMutex(); }
+            }
+        }
+        catch (Exception e) { return "Driver change incomplete. " + e.Message; }
+    }
+
+    static string Install(string id)
+    {
         var set = SetupDiCreateDeviceInfoList(IntPtr.Zero, IntPtr.Zero); // no class, since the channel has none yet
         if (set == Bad) return Error("prepare");
         try
@@ -57,30 +139,48 @@ static class Driver
             for (int i = 0; !found && SetupDiEnumDriverInfo(set, ref device, 1, i, ref driver); i++) found = Section(set, ref device, ref driver) == "WINUSB";
             if (!found) return "Windows' WinUSB driver was not found.";
 
+            if (!SetupDiSetSelectedDriver(set, ref device, ref driver)) return Error("select the driver");
+            bool previousName;
+            if (Device() != id || Inspect(id, out previousName) != Binding.Unbound || previousName)
+                return "Receiver configuration changed during setup.";
             // The name under which the widget finds the channel.
             var key = SetupDiCreateDevRegKey(set, ref device, 1, 0, 1, IntPtr.Zero, IntPtr.Zero);
             if (key == Bad) return Error("name the channel");
             var name = Encoding.Unicode.GetBytes(Channel.ToString("B") + "\0\0");
             int failed = RegSetValueEx(key, "DeviceInterfaceGUIDs", 0, 7, name, name.Length);
-            RegCloseKey(key);
+            int close = RegCloseKey(key);
+            if (close != 0) return "Could not close the device registry key (error " + close + ").";
             if (failed != 0) return "Could not name the channel (error " + failed + ").";
             bool restart;
-            if (!SetupDiSetSelectedDriver(set, ref device, ref driver)) return Error("select the driver");
             if (!DiInstallDevice(IntPtr.Zero, set, ref device, ref driver, 0, out restart)) return Error("install the driver");
-            return restart ? "Installed. Restart Windows to finish." : null;
+            if (restart) return "Restart requested. Reconnect and verify the status channel before use.";
+            bool named;
+            return Device() == id && Inspect(id, out named) == Binding.Ours ? null : "WinUSB binding unverified. Reconnect and check setup.";
         }
         finally { SetupDiDestroyDeviceInfoList(set); }
     }
 
-    // Back to how it was: no driver for the channel. Needs administrator rights.
-    public static string Remove()
+    static string Remove(string id, Binding binding, bool named)
     {
-        string id = Device();
-        if (id == null) return "The receiver was not found.";
-        int code = Run("/remove-device \"" + id + "\"");
-        Run("/scan-devices");
-        if (code == 3010) return "Removed. Restart Windows to finish.";
-        return code == 0 ? null : "Windows could not remove it (error " + code + ").";
+        // Remove only a devnode that this version recorded as unbound before setup.
+        if (binding != Binding.Unbound || named)
+        {
+            int removed = Run("/remove-device \"" + id + "\"");
+            if (removed == 3010) return "Restart requested. Run recovery again after restart.";
+            if (removed != 0) return "Receiver removal failed (error " + removed + "). Recovery record retained.";
+            int scan = Run("/scan-devices");
+            if (scan != 0) return "Rescan returned " + scan + ". Reconnect the receiver and retry recovery.";
+        }
+        for (int i = 0; i < 10; i++)
+        {
+            if (Device() == id && Restored(true, Inspect(id, out named), named))
+            {
+                Registry.LocalMachine.DeleteSubKey(Journal + id);
+                return null;
+            }
+            Thread.Sleep(250);
+        }
+        return "Original unbound interface has not been verified. Reconnect to the same port and retry recovery.";
     }
 
     static int Run(string arguments)

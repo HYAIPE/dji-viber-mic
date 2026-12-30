@@ -27,15 +27,20 @@ class Receiver
     {
         while (true)
         {
-            IntPtr parsed;
-            var device = Open(out parsed);
-            if (device == Bad) { Thread.Sleep(1000); continue; }
-            Set(true);
-            Read(device, parsed);
-            HidD_FreePreparsedData(parsed);
-            CloseHandle(device);
-            guard.Button(false, clock());
-            Set(false);
+            IntPtr device = Bad, parsed = IntPtr.Zero;
+            try
+            {
+                device = Open(out parsed);
+                if (device == Bad) { Thread.Sleep(1000); continue; }
+                Set(true);
+                Read(device, parsed);
+            }
+            catch (Exception) { /* Windows can retire a device while it is being opened. */ }
+            finally
+            {
+                if (device != Bad) { HidD_FreePreparsedData(parsed); CloseHandle(device); }
+                if (attached) Set(false);
+            }
             Thread.Sleep(300);
         }
     }
@@ -147,37 +152,34 @@ class Once
 // Windows turns the button into a volume key. This tells those apart from the volume keys of a keyboard.
 class VolumeGuard
 {
-    const int Near = 250, Patience = 40; // milliseconds
+    const int Near = 35;
     readonly object gate = new object();
     readonly HashSet<int> swallowed = new HashSet<int>();
     readonly Func<long> clock;
-    bool active, down;
-    long lastEdge = -100000;
-
+    bool active, down, available;
+    long lastEdge;
     public VolumeGuard(Func<long> clock) { this.clock = clock; }
-
-    public void SetActive(bool value) { lock (gate) { active = value; Monitor.PulseAll(gate); } }
-
+    public void SetActive(bool value)
+    {
+        lock (gate) { active = value; down = available = false; swallowed.Clear(); }
+    }
     public void Button(bool pressed, long now)
     {
-        lock (gate) { down = pressed; lastEdge = now; Monitor.PulseAll(gate); }
+        lock (gate) { down = pressed; if (pressed) available = true; lastEdge = now; }
     }
 
-    // The key can arrive just before the receiver's own report, so give that a moment.
+    // A low-level hook has no device identifier. Pass ambiguous or early events immediately.
     public bool Swallow(int key, bool keyDown)
     {
         lock (gate)
         {
             if (!keyDown) return swallowed.Remove(key);
-            long end = clock() + Patience;
-            while (active && !down && clock() - lastEdge > Near)
-            {
-                long left = end - clock();
-                if (left <= 0) return false;
-                Monitor.Wait(gate, (int)left);
-            }
-            if (active) swallowed.Add(key);
-            return active;
+            if (!active) return false;
+            if (down && swallowed.Contains(key)) return true;
+            if (!available || clock() - lastEdge > Near) return false;
+            available = false;
+            swallowed.Add(key);
+            return true;
         }
     }
 }

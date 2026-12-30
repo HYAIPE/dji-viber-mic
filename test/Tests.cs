@@ -1,5 +1,5 @@
 // Run with: powershell -ExecutionPolicy Bypass -File src/build.ps1 -Test
-// Needs no microphone. The key tests catch their own keys, so nothing reaches your other programs.
+// Hardware-free. Shortcut tests inspect event arrays without installing a hook or injecting keys.
 // "Tests.exe shots <folder>" draws the widget into PNG files, without showing it.
 using System;
 using System.Collections.Generic;
@@ -22,6 +22,7 @@ static class Tests
         // Never touch the real settings.
         Environment.SetEnvironmentVariable("DJI_VIBE_MIC_DATA", Path.Combine(Path.GetTempPath(), "dji-vibe-mic-test-" + Process.GetCurrentProcess().Id));
         if (args.Length == 2 && args[0] == "shots") { Shots(args[1]); return 0; }
+        if (args.Length == 1 && args[0] == "probe") return Probe();
         DoublePress();
         StopAfterEnter();
         WaitBeforeEnter();
@@ -33,9 +34,34 @@ static class Tests
         VolumeKeys();
         Shortcuts();
         SentKeys();
+        IntentAndRecovery();
+        foreach (string reason in new[] { "paused", "window changed", "target closed", "receiver disconnected", "hook unavailable" })
+        {
+            bool injected = false;
+            Check(Send.Inject(delegate { return reason; }, delegate { injected = true; return true; }) == reason && !injected, "final validation: " + reason);
+        }
+        Check(Send.Inject(delegate { return null; }, delegate { return false; }) != null, "failed injection is reported");
         LevelScale();
         Console.WriteLine(passed + " checks passed, " + failed + " failed");
         return failed == 0 ? 0 : 1;
+    }
+
+    // Read-only local diagnostics. Does not start any receiver, audio or hook threads.
+    static int Probe()
+    {
+        var clock = Stopwatch.StartNew();
+        var widget = new Widget();
+        Console.WriteLine("Widget construction (ms): " + clock.ElapsedMilliseconds);
+        var guard = new VolumeGuard(delegate { return clock.ElapsedMilliseconds; });
+        guard.SetActive(true);
+        long start = clock.ElapsedTicks;
+        for (int i = 0; i < 100000; i++) guard.Swallow(0xAF, true);
+        Console.WriteLine("100000 unmatched volume policy calls (ms): " + (clock.ElapsedTicks - start) * 1000 / Stopwatch.Frequency);
+        Console.WriteLine("Probe working set (bytes): " + Process.GetCurrentProcess().WorkingSet64);
+        string device = Driver.Device();
+        Console.WriteLine("Single supported receiver present: " + (device != null));
+        GC.KeepAlive(widget);
+        return 0;
     }
 
     static void DoublePress()
@@ -202,15 +228,16 @@ static class Tests
         Check(!guard.Swallow(Up, false), "a release only once");
         now += 1000;
         guard.Button(true, time());
+        guard.Swallow(Up, true);
         now += 600;
         Check(guard.Swallow(Up, true), "repeats while the button is held");
         guard.Button(false, time());
         guard.Swallow(Up, false);
         now += 1000;
-        var late = new Thread(delegate() { Thread.Sleep(10); guard.Button(true, time()); });
-        late.Start();
-        Check(guard.Swallow(Down, true), "key just before the report");
-        late.Join();
+        Check(!guard.Swallow(Down, true), "unattributed early key passes through");
+        guard.Button(true, time());
+        Check(guard.Swallow(Down, true), "first matching edge is consumed");
+        Check(!guard.Swallow(Up, true), "simultaneous different volume key passes");
         guard.Button(false, time());
         guard.Swallow(Down, false);
         now += 1000;
@@ -235,17 +262,42 @@ static class Tests
 
     static void SentKeys()
     {
-        var hook = new KeyboardHook(new VolumeGuard(delegate { return 0; }));
-        Check(hook.Start(), "the keyboard hook starts");
-        var seen = new List<string>();
-        hook.OwnKeys = delegate(int key, bool down) { lock (seen) seen.Add(key.ToString("X2") + (down ? "+" : "-")); return true; };
         foreach (var pair in new[] { new[] { "Win+H", "5B+ 48+ 48- 5B-" }, new[] { "Enter", "0D+ 0D-" }, new[] { "Ctrl+Z", "A2+ 5A+ 5A- A2-" } })
         {
-            lock (seen) seen.Clear();
-            Check(Shortcut.Parse(pair[0]).Send(), pair[0] + " is accepted");
-            for (int i = 0; i < 50; i++) { Thread.Sleep(10); lock (seen) if (seen.Count == pair[1].Split(' ').Length) break; }
-            lock (seen) Check(string.Join(" ", seen) == pair[1], pair[0] + " was sent as " + string.Join(" ", seen));
+            var events = Shortcut.Parse(pair[0]).Events();
+            Check(events.All(e => e.Extra == Shortcut.Tag), "own events are tagged");
+            Check(string.Join(" ", events.Select(e => e.Key.ToString("X2") + ((e.Flags & 2) == 0 ? "+" : "-"))) == pair[1], pair[0] + " event order");
         }
+    }
+
+    static void IntentAndRecovery()
+    {
+        Check(Driver.Preflight(Driver.Binding.Other, false, false, false) != null, "preserve existing driver");
+        Check(Driver.Preflight(Driver.Binding.Ours, true, false, true) != null, "refuse unjournaled rollback");
+        Check(Driver.Preflight(Driver.Binding.Unbound, true, true, false) != null, "interrupted setup cannot overwrite journal");
+        Check(Driver.Preflight(Driver.Binding.Unbound, true, true, true) == null, "recover interrupted setup");
+        Check(Driver.Preflight(Driver.Binding.Unbound, false, false, false) == null, "fresh unbound interface");
+        Check(!Driver.Restored(false, Driver.Binding.Unbound, false) && !Driver.Restored(true, Driver.Binding.Ours, true) && !Driver.Restored(true, Driver.Binding.Unbound, true), "failed or partial rollback keeps journal");
+        Check(Driver.Restored(true, Driver.Binding.Unbound, false), "original binding confirmed");
+        var intent = new SubmissionIntent();
+        Check(!intent.Power(0, true), "external NC change with no dictation gesture");
+        intent.Arm(10);
+        Check(intent.Power(20, true) && !intent.Power(21, true), "one confirmation per power candidate");
+        Check(intent.Confirm(22) && !intent.Confirm(23), "separate HID gesture consumes confirmation once");
+        intent.Arm(100);
+        intent.Power(200, true);
+        Check(!intent.Confirm(4200), "expired confirmation");
+        intent.Arm(0);
+        Check(!intent.Power(120000, false), "stale arm expires");
+        intent.Arm(1000);
+        Check(intent.Power(1010, false) && !intent.Power(1011, false), "opt-in single press consumes arm");
+        intent.Arm(1000); intent.Power(1050, true); intent.Reset();
+        Check(!intent.Confirm(1100) && !intent.Power(1200, true), "disconnect or pause clears intent through reconnect");
+        Check(!PowerButton.CompleteWrite(false, 22, 22) && !PowerButton.CompleteWrite(true, 21, 22) && PowerButton.CompleteWrite(true, 22, 22), "USB transfer completion");
+        Check(Driver.IsReceiver(@"USB\VID_2CA3&PID_4011&MI_06\7&AA&0006") && !Driver.IsReceiver(@"USB\VID_2CA3&PID_4011&MI_05\7&AA&0005") && !Driver.IsReceiver(""), "scope of driver changes");
+        var p = new Presses();
+        p.See(new Dictionary<int, bool> { { 1, true }, { 2, false } }, 100);
+        Check(p.See(new Dictionary<int, bool> { { 1, false }, { 2, false } }, 1000) == null, "mixed previous settings never cause a broadcast restore");
     }
 
     static void LevelScale()

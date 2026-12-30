@@ -9,10 +9,13 @@ using System.Threading;
 
 class PowerButton
 {
-    public Action Pressed = delegate { };
+    public Func<bool> Pressed = delegate { return false; };
+    public Action<string> Warning = delegate { };
     public Action Changed = delegate { };
     public volatile bool Ready;   // the channel can be read
-    public volatile bool Paused;  // then the button only does what it normally does
+    volatile bool paused;
+    int revision;
+    public bool Paused { get { return paused; } set { paused = value; Interlocked.Increment(ref revision); } }
     public volatile bool Closed;  // lets go of the channel, so that its driver can be removed
     readonly Func<long> clock;
 
@@ -24,19 +27,26 @@ class PowerButton
         {
             while (true)
             {
-                var file = Closed ? Bad : Open();
-                IntPtr usb;
-                if (file == Bad) { Thread.Sleep(2000); continue; }
-                if (WinUsb_Initialize(file, out usb))
+                var file = Bad;
+                IntPtr usb = IntPtr.Zero;
+                try
                 {
-                    int second = 1000;
-                    WinUsb_SetPipePolicy(usb, 0x86, 3, 4, ref second); // a read ends after a second without data
-                    Set(true);
-                    Read(usb);
-                    WinUsb_Free(usb);
-                    Set(false);
+                    file = Closed ? Bad : Open();
+                    if (file != Bad && WinUsb_Initialize(file, out usb))
+                    {
+                        int second = 1000;
+                        if (WinUsb_SetPipePolicy(usb, 0x86, 3, 4, ref second) &&
+                            WinUsb_SetPipePolicy(usb, 0x06, 3, 4, ref second))
+                        { Set(true); Read(usb); }
+                    }
                 }
-                CloseHandle(file);
+                catch (Exception) { Warning("receiver status unavailable"); }
+                finally
+                {
+                    if (usb != IntPtr.Zero) WinUsb_Free(usb);
+                    if (file != Bad) CloseHandle(file);
+                    if (Ready) Set(false);
+                }
                 Thread.Sleep(1000);
             }
         }) { IsBackground = true, Priority = ThreadPriority.AboveNormal, Name = "Power button" }.Start();
@@ -50,8 +60,17 @@ class PowerButton
         var packets = new Packets();
         var presses = new Presses();
         int size, number = 0;
+        int baseline = Volatile.Read(ref revision);
+        long verifyBy = 0;
+        bool expected = false;
+        int[] transmitters = null;
         while (!Closed)
         {
+            if (transmitters != null && clock() >= verifyBy)
+            {
+                Warning("noise restore unverified");
+                return;
+            }
             if (!WinUsb_ReadPipe(usb, 0x86, data, data.Length, out size, IntPtr.Zero))
             {
                 if (Marshal.GetLastWin32Error() == 121) continue; // no data for a second
@@ -61,16 +80,25 @@ class PowerButton
             {
                 var noise = Status.Noise(content);
                 if (noise == null) return;
-                if (Paused) { presses = new Presses(); return; }
+                int current = Volatile.Read(ref revision);
+                if (baseline != current) { presses = new Presses(); transmitters = null; baseline = current; }
+                if (Paused || Closed) { presses = new Presses(); transmitters = null; return; }
+                if (transmitters != null && noise.Count == transmitters.Length &&
+                    transmitters.All(id => noise.ContainsKey(id) && noise[id] == expected)) transmitters = null;
                 bool? before = presses.See(noise, clock());
-                if (before == null) return;
-                Pressed();
+                if (before == null || transmitters != null || !Pressed()) return;
                 var command = Packets.Command(number++, 0x38, (byte)(before.Value ? 1 : 0));
                 int sent;
-                WinUsb_WritePipe(usb, 0x06, command, command.Length, out sent, IntPtr.Zero);
+                bool ok = WinUsb_WritePipe(usb, 0x06, command, command.Length, out sent, IntPtr.Zero);
+                if (!CompleteWrite(ok, sent, command.Length)) { Warning("noise restore write failed"); return; }
+                transmitters = noise.Keys.ToArray();
+                expected = before.Value;
+                verifyBy = clock() + 1500;
             });
         }
     }
+
+    internal static bool CompleteWrite(bool ok, int sent, int requested) { return ok && sent == requested; }
 
     static IntPtr Open()
     {
@@ -88,7 +116,10 @@ class PowerButton
             detail = Marshal.AllocHGlobal(size);
             Marshal.WriteInt32(detail, IntPtr.Size == 8 ? 8 : 6);
             if (!SetupDiGetDeviceInterfaceDetail(set, ref item, detail, size, out size, IntPtr.Zero)) return Bad;
-            return CreateFile(Marshal.PtrToStringUni(new IntPtr(detail.ToInt64() + 4)), 0xC0000000, 3, IntPtr.Zero, 3, 0x40000000, IntPtr.Zero);
+            string path = Marshal.PtrToStringUni(new IntPtr(detail.ToInt64() + 4));
+            if (!path.StartsWith(@"\\?\usb#vid_2ca3&pid_4011&mi_06#", StringComparison.OrdinalIgnoreCase)) return Bad;
+            if (SetupDiEnumDeviceInterfaces(set, IntPtr.Zero, ref channel, 1, ref item) || Marshal.GetLastWin32Error() != 259) return Bad;
+            return CreateFile(path, 0xC0000000, 3, IntPtr.Zero, 3, 0x40000000, IntPtr.Zero);
         }
         finally { if (detail != IntPtr.Zero) Marshal.FreeHGlobal(detail); SetupDiDestroyDeviceInfoList(set); }
     }
@@ -96,7 +127,7 @@ class PowerButton
     static readonly IntPtr Bad = new IntPtr(-1);
     [StructLayout(LayoutKind.Sequential)] struct Interface { public int Size; public Guid Class; public int Flags; public IntPtr Reserved; }
     [DllImport("setupapi.dll", CharSet = CharSet.Unicode)] static extern IntPtr SetupDiGetClassDevs(ref Guid type, IntPtr bus, IntPtr window, int flags);
-    [DllImport("setupapi.dll")] static extern bool SetupDiEnumDeviceInterfaces(IntPtr set, IntPtr device, ref Guid type, int i, ref Interface item);
+    [DllImport("setupapi.dll", SetLastError = true)] static extern bool SetupDiEnumDeviceInterfaces(IntPtr set, IntPtr device, ref Guid type, int i, ref Interface item);
     [DllImport("setupapi.dll", CharSet = CharSet.Unicode)] static extern bool SetupDiGetDeviceInterfaceDetail(IntPtr set, ref Interface item, IntPtr detail, int size, out int need, IntPtr device);
     [DllImport("setupapi.dll")] static extern bool SetupDiDestroyDeviceInfoList(IntPtr set);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern IntPtr CreateFile(string path, uint access, int share, IntPtr security, int create, int flags, IntPtr template);
@@ -121,6 +152,7 @@ class Presses
         // A transmitter that has just been turned on is not a press. With two of them, one press switches both.
         bool? before = null;
         foreach (var t in noise) if (last.ContainsKey(t.Key) && last[t.Key] != t.Value) before = last[t.Key];
+        bool compatible = last.Count == noise.Count && last.Keys.All(noise.ContainsKey) && last.Values.Distinct().Count() == 1;
         last = noise;
         if (restoring != null)
         {
@@ -128,7 +160,7 @@ class Presses
             if (noise.Values.All(x => x == restoring.Value) || now - since > 1500) restoring = null;
             return null;
         }
-        if (before == null) return null;
+        if (!compatible || before == null) return null;
         restoring = before;
         since = now;
         return before;

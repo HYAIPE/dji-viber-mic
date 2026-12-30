@@ -1,0 +1,185 @@
+using System;
+using System.Threading;
+using System.Runtime.InteropServices;
+
+partial class Widget
+{
+    readonly object actions = new object();
+    readonly SubmissionIntent intent = new SubmissionIntent();
+    Target armedTarget, pendingTarget;
+    int generation, armedGeneration;
+    bool confirmPower = true;
+    string[] allowedApps = new string[0];
+    long toggled = -10000;
+    const string Refused = "Windows refused it";
+
+    delegate void FocusEvent(IntPtr hook, uint kind, IntPtr window, int objectId, int child, uint thread, uint time);
+    FocusEvent focusCallback;
+    IntPtr foregroundHook, controlHook;
+    bool FocusAvailable { get { return foregroundHook != IntPtr.Zero && controlHook != IntPtr.Zero; } }
+
+    void WatchFocus()
+    {
+        focusCallback = delegate(IntPtr hook, uint kind, IntPtr window, int objectId, int child, uint thread, uint time)
+        {
+            lock (actions)
+            {
+                if ((intent.Armed && armedTarget.ChangedBy(kind, window)) ||
+                    (pendingTarget != null && pendingTarget.ChangedBy(kind, window))) Cancel();
+            }
+        };
+        foregroundHook = SetWinEventHook(3, 3, IntPtr.Zero, focusCallback, 0, 0, 0);
+        controlHook = SetWinEventHook(0x8005, 0x8005, IntPtr.Zero, focusCallback, 0, 0, 0);
+        if (!FocusAvailable) Say("focus monitor unavailable");
+    }
+
+    void StopFocus()
+    {
+        if (foregroundHook != IntPtr.Zero) UnhookWinEvent(foregroundHook);
+        if (controlHook != IntPtr.Zero) UnhookWinEvent(controlHook);
+    }
+    [DllImport("user32.dll")] static extern IntPtr SetWinEventHook(uint first, uint last, IntPtr module, FocusEvent callback, uint process, uint thread, uint flags);
+    [DllImport("user32.dll")] static extern bool UnhookWinEvent(IntPtr hook);
+
+    void Cancel()
+    {
+        Interlocked.Increment(ref generation);
+        intent.Reset();
+        armedTarget = null;
+    }
+
+    void CheckFocus()
+    {
+        lock (actions)
+        {
+            if ((intent.Live(Now()) && (armedGeneration != generation || armedTarget.Left)) ||
+                (pendingTarget != null && pendingTarget.Left)) Cancel();
+        }
+    }
+
+    void Press()
+    {
+        var target = Target.Current();
+        lock (actions)
+        {
+            if (paused || hookFailed || stopping) return;
+            if (sending) { Cancel(); return; }
+            if (intent.Confirm(Now()))
+            {
+                if (armedGeneration == generation && target.Matches(armedTarget)) BeginSend(target);
+                else Say("window changed");
+                return;
+            }
+            Dictate(target);
+        }
+    }
+
+    void Dictate(Target target)
+    {
+        Cancel();
+        if (!target.Valid || Shortcut.Problem() != null || target.Left || !Toggle()) { Say("dictation shortcut unavailable"); return; }
+        Flash(0);
+        if (target.Permitted(allowedApps))
+        {
+            armedTarget = target;
+            armedGeneration = generation;
+            intent.Arm(Now());
+        }
+    }
+
+    bool SendNow()
+    {
+        var target = Target.Current();
+        try { if (Driver.Device() == null) return false; }
+        catch (Exception) { Say("check receiver connection"); return false; }
+        lock (actions)
+        {
+            if (paused || hookFailed || sending || stopping || !receiver.Attached || !power.Ready ||
+                armedGeneration != generation || target.Left || !target.Matches(armedTarget) || !target.Permitted(allowedApps) ||
+                !intent.Power(Now(), confirmPower)) return false;
+            if (confirmPower) Say("mic button to confirm");
+            else BeginSend(target);
+            return true;
+        }
+    }
+
+    void BeginSend(Target target)
+    {
+        if (!FocusAvailable) { Say("focus monitor unavailable"); return; }
+        if (paused || sending || stopping || !target.Permitted(allowedApps)) return;
+        Cancel();
+        int token = generation;
+        bool on = mic.VoiceTyping;
+        int rest = Send.Rest(on, mic.SinceVoice);
+        bool ending = Now() - Interlocked.Read(ref toggled) < 450;
+        pendingTarget = target;
+        sending = true;
+        Show(delegate { Sending = true; });
+        ThreadPool.QueueUserWorkItem(delegate
+        {
+            Func<string> changed = delegate { return token != Volatile.Read(ref generation) || paused ? "cancelled" : target.Left ? "window changed" : null; };
+            Func<bool> listening = delegate { return mic.VoiceTyping; };
+            try
+            {
+                string reason = on && !ending ? Send.Pause(listening, delegate { return mic.SinceLoud; }, changed, Thread.Sleep) : changed();
+                if (reason == null && on && !ending)
+                {
+                    lock (actions)
+                    {
+                        reason = Shortcut.Problem() ?? changed();
+                        if (reason == null && listening() && !Toggle()) reason = Refused;
+                    }
+                }
+                reason = reason ?? Send.Wait(rest, listening, changed, Thread.Sleep);
+                lock (actions)
+                {
+                    reason = reason ?? Send.Inject(delegate { return Shortcut.Problem() ?? changed(); }, shortcuts[1].Send);
+                    if (reason == null) Flash(1); else Say("not sent: " + reason);
+                }
+            }
+            catch (Exception) { Say("shortcut unavailable"); }
+            finally { lock (actions) { sending = false; pendingTarget = null; Show(delegate { Sending = false; }); } }
+        });
+    }
+
+    // The hook must never wait for a worker that is inside SendInput.
+    void AfterEnter()
+    {
+        int token = Interlocked.Increment(ref generation);
+        if (!FocusAvailable || sending || !stopAfterEnter || paused || !mic.VoiceTyping) return;
+        var target = Target.Current();
+        ThreadPool.QueueUserWorkItem(delegate
+        {
+            lock (actions)
+            {
+                if (token != generation || stopping || sending || !target.Valid) return;
+                stopping = true;
+                pendingTarget = target;
+            }
+            try
+            {
+                Func<string> problem = delegate { return token != Volatile.Read(ref generation) || paused || target.Left ? "cancelled" : Shortcut.Problem(); };
+                string reason = Stop.Wait(delegate { return mic.VoiceTyping && token == Volatile.Read(ref generation); }, problem, Thread.Sleep);
+                lock (actions) { if (reason == null && mic.VoiceTyping && problem() == null && !Toggle()) Say(Refused); }
+            }
+            finally { lock (actions) { stopping = false; pendingTarget = null; } }
+        });
+    }
+
+    bool Toggle()
+    {
+        Interlocked.Exchange(ref toggled, Now());
+        return shortcuts[0].Send();
+    }
+
+    void Do(int i)
+    {
+        var target = Target.Current();
+        lock (actions)
+        {
+            if (paused || stopping || hookFailed) return;
+            if (sending) { Cancel(); return; }
+            if (i == 0) Dictate(target); else BeginSend(target);
+        }
+    }
+}
