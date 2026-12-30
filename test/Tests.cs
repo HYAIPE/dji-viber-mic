@@ -435,10 +435,10 @@ static class Tests
             d = new Desk();
             d.Mic();
             intent = (SubmissionIntent)Field(d.W, "intent");
-            Set(intent, "armedUntil", 1L + (long)typeof(Widget).GetMethod("Now", Reflected.Static | Reflected.NonPublic).Invoke(null, null));
+            long now = (long)typeof(Widget).GetMethod("Now", Reflected.Static | Reflected.NonPublic).Invoke(null, null);
+            Set(intent, "armedUntil", now + 60000); // a minute left, and still talking
             Call(d.W, "CheckFocus");
-            Thread.Sleep(5);
-            Check(d.Power() && d.Waiting, "still counts after a long dictation");
+            Check((long)typeof(SubmissionIntent).GetField("armedUntil", Hidden).GetValue(intent) >= now + 120000 && d.Power() && d.Waiting, "still counts after a long dictation");
             d = new Desk();
             d.Mic(); d.Listening(false);
             Set(Field(d.W, "intent"), "armedUntil", 0L);
