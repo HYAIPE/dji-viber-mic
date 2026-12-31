@@ -355,6 +355,7 @@ static class Tests
 
         public void Listening(bool on)
         {
+            while (((Mic)mic).SinceVoice == 0) Thread.Sleep(1); // no two taps in the same millisecond, which a fast computer would manage here
             if (on || ((Mic)mic).VoiceTyping) Set(mic, "lastVoice", ((Mic)mic).LastVoice + ((Mic)mic).SinceVoice); // now
             Set(mic, "state", new MicState { Present = true, Listener = on ? "voice typing" : null });
         }
