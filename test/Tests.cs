@@ -163,6 +163,13 @@ static class Tests
         {
             File.WriteAllText(Path.Combine(folder, "widget.json"), "{\"command\":true,\"view\":0}");
             Check(new Widget().View == 0, "settings of another version still count");
+            foreach (bool saved in new[] { true, false })
+            {
+                File.WriteAllText(Path.Combine(folder, "widget.json"), "{\"confirmPower\":" + (saved ? "true" : "false") + "}");
+                Check((bool)Field(new Widget(), "confirmPower") == saved, "a saved choice about confirming is kept: " + saved);
+            }
+            File.WriteAllText(Path.Combine(folder, "widget.json"), "{\"view\":0}");
+            Check(!(bool)Field(new Widget(), "confirmPower"), "without one, power sends directly");
             File.WriteAllText(Path.Combine(folder, "widget.json"), "{broken");
             Check(new Widget().View == 1, "a broken file means the defaults");
             // A missing comma, as after editing by hand. Sending to every app would be the wrong guess.
@@ -321,9 +328,10 @@ static class Tests
             return new Widget { Attached = true };
         }
 
-        public Desk()
+        public Desk(bool confirm = true)
         {
             mic = Field(W, "mic");
+            Set(W, "confirmPower", confirm);
             Set(Field(W, "receiver"), "attached", true);
             ((PowerButton)Field(W, "power")).Ready = true;
             Set(W, "foregroundHook", new IntPtr(1)); Set(W, "controlHook", new IntPtr(1));
@@ -364,6 +372,108 @@ static class Tests
         }
     }
 
+    static long Now() { return (long)typeof(Widget).GetMethod("Now", Reflected.Static | Reflected.NonPublic).Invoke(null, null); }
+    static bool Hears(Desk d) { return ((Mic)Field(d.W, "mic")).VoiceTyping; }
+
+    // How it works unless the user wants to confirm.
+    static void OneTap()
+    {
+        Check(!(bool)Field(new Widget(), "confirmPower"), "power sends without asking, unless told otherwise");
+        var d = new Desk(false);
+        d.Mic(); d.Mic();
+        Check(d.Power() && d.Status == "sending\u2026" && !d.Waiting, "mic, talk, mic, power: no question");
+        Check(d.Power(), "a second power tap while it sends is taken back too");
+        Check(d.Finish() == "Win+H Win+H Enter" && !Hears(d), "one Enter: " + d.Typed);
+        Check(!d.Power() && d.Finish() == "Win+H Win+H Enter", "and none after it: " + d.Typed);
+        d = new Desk(false);
+        d.Mic();
+        Check(d.Power() && d.Finish() == "Win+H Win+H Enter" && !Hears(d), "mic, talk, power: turns voice typing off itself: " + d.Typed);
+        d = new Desk(false);
+        d.Mic(); d.Mic(); d.Box = Desk.Place(200, 201);
+        Call(d.W, "CheckFocus");
+        Check(!d.Power() && d.Finish() == "Win+H Win+H", "never into another window: " + d.Typed);
+        d = new Desk(false);
+        d.Mic(); Thread.Sleep(20); d.Listening(false); Thread.Sleep(20); d.Mic(); Thread.Sleep(20);
+        Check(d.Power() && d.Finish() == "Win+H Win+H Win+H Enter" && !Hears(d), "Windows had stopped listening by itself: " + d.Typed);
+    }
+
+    // The mic tap after the power tap is reported before it, and turns voice typing on.
+    static void ConfirmingTooFast()
+    {
+        foreach (bool confirm in new[] { true, false })
+        {
+            var d = new Desk(confirm);
+            d.Mic(); d.Mic(); d.Mic();
+            Check((long)Field(d.W, "resumed") >= 0, "a mic tap that may have been meant to send");
+            Set(d.W, "resumed", Now()); // not longer ago on a busy computer
+            Check(d.Power() && !d.Waiting && d.Finish() == "Win+H Win+H Win+H Win+H Enter" && !Hears(d), "sends, and the microphone is off again: " + d.Typed);
+        }
+        // The same with Windows taking a moment to listen, which the widget sees even later than the power tap.
+        var slow = new Desk();
+        slow.Mic(); slow.Mic(); slow.Mic();
+        slow.Listening(false);
+        Set(Field(slow.W, "mic"), "lastVoice", (long)Field(slow.W, "voiceAtArm"));
+        Set(slow.W, "resumed", Now()); Set(slow.W, "toggled", Now());
+        Check(slow.Power() && slow.Status == "sending\u2026", "sends, although voice typing does not show yet: " + StatusOf(slow.W));
+        Pump(300);
+        slow.Listening(true);
+        Check(slow.Finish() == "Win+H Win+H Win+H Win+H Enter" && !Hears(slow), "and turns it off once it does: " + slow.Typed);
+        var late = new Desk();
+        late.Mic(); late.Mic(); late.Mic();
+        Set(late.W, "resumed", Now() - 1000);
+        Check(late.Power() && late.Waiting && late.Finish() == "Win+H Win+H Win+H", "a new dictation is not a confirmation: " + late.Typed);
+        var first = new Desk();
+        first.Mic();
+        Check(first.Power() && first.Waiting, "neither is the first one");
+        var off = new Desk();
+        off.Mic(); off.Mic();
+        Check(off.Power() && off.Waiting, "nor the tap that turns voice typing off");
+        var moved = new Desk();
+        moved.Mic(); moved.Mic(); moved.Box = Desk.Place(200, 201); moved.Mic();
+        Check(moved.Power() && moved.Waiting && moved.Finish() == "Win+H Win+H Win+H", "nor one in another window: " + moved.Typed);
+
+        // Windows shows voice typing a moment after its keys.
+        int time = 0;
+        Action<int> sleep = delegate(int ms) { time += ms; };
+        Func<string> fine = delegate { return null; };
+        Check(Send.Started(delegate { return time >= 600; }, fine, sleep) == null && time >= 600 && time < 700, "waits until voice typing shows, at " + time);
+        time = 0;
+        Check(Send.Started(delegate { return false; }, fine, sleep) == null && time >= 2000 && time < 2100, "but not for ever, at " + time);
+        time = 0;
+        Check(Send.Started(delegate { return false; }, delegate { return time >= 200 ? "window changed" : null; }, sleep) == "window changed" && time < 300, "a change of windows ends it");
+    }
+
+    static void ConfirmingTooLate()
+    {
+        Func<long> now = Now;
+        var d = new Desk();
+        d.Mic(); d.Mic(); d.Power();
+        Set(Field(d.W, "intent"), "confirmUntil", now() - 1);
+        d.Mic();
+        Check(d.Typed == "Win+H Win+H" && !Hears(d) && d.Status == "not sent: tap power again", "a late tap does not turn the microphone on: " + d.Typed + ", " + StatusOf(d.W));
+        Check(d.Power() && d.Waiting, "power asks again");
+        d.Mic();
+        Check(d.Finish() == "Win+H Win+H Enter", "and then it sends: " + d.Typed);
+
+        d = new Desk();
+        d.Mic(); d.Mic(); d.Power();
+        Set(Field(d.W, "intent"), "confirmUntil", now() - 1);
+        d.Mic(); d.Mic();
+        Check(d.Typed == "Win+H Win+H Win+H" && Hears(d), "a second late tap dictates: " + d.Typed);
+
+        d = new Desk();
+        d.Mic(); d.Mic(); d.Power();
+        Set(Field(d.W, "intent"), "confirmUntil", now() - 2001);
+        d.Mic();
+        Check(d.Typed == "Win+H Win+H Win+H" && Hears(d), "so does one long after the question: " + d.Typed);
+
+        d = new Desk();
+        d.Mic(); d.Power();
+        Set(Field(d.W, "intent"), "confirmUntil", now() - 1);
+        d.Mic();
+        Check(d.Typed == "Win+H Win+H" && !Hears(d), "the microphone can always be turned off: " + d.Typed);
+    }
+
     static void Flows()
     {
         var problem = Shortcut.Problem; var insert = Shortcut.Insert; var current = Target.Current;
@@ -388,6 +498,10 @@ static class Tests
             Check(d.Power() && d.Waiting, "power asks again without a new dictation");
             d.Mic();
             Check(d.Finish() == "Win+H Win+H Enter", "and then it sends: " + d.Typed);
+
+            OneTap();
+            ConfirmingTooFast();
+            ConfirmingTooLate();
 
             d = new Desk();
             d.Mic();

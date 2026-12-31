@@ -20,6 +20,18 @@ static class Send
         return problem();
     }
 
+    // Voice typing takes a moment to start, and cannot be turned off before that. If it never starts, there is nothing to turn off.
+    internal static string Started(Func<bool> listening, Func<string> problem, Action<int> sleep)
+    {
+        for (int t = 0; t < 2000 && !listening(); t += Step)
+        {
+            string reason = problem();
+            if (reason != null) return reason;
+            sleep(Step);
+        }
+        return problem();
+    }
+
     // Serialize the final validation with pause, reconnect and other app-controlled state changes.
     internal static string Inject(Func<string> problem, Func<bool> inject)
     {
@@ -135,12 +147,12 @@ class Target
 // One dictation gesture can authorize one submission. Calls are serialized by the widget.
 class SubmissionIntent
 {
-    public const int ArmMilliseconds = 120000, ConfirmMilliseconds = 4000;
+    public const int ArmMilliseconds = 120000, ConfirmMilliseconds = 4000, LateMilliseconds = 2000;
     long armedUntil, confirmUntil;
     public bool Confirming { get; private set; }
     public bool Armed { get; private set; }
-    public void Reset() { Armed = Confirming = false; }
-    public void Arm(long now) { Armed = true; Confirming = false; armedUntil = now + ArmMilliseconds; }
+    public void Reset() { Armed = Confirming = false; confirmUntil = 0; }
+    public void Arm(long now) { Reset(); Armed = true; armedUntil = now + ArmMilliseconds; }
     // Called while the dictation goes on, so the time counts from its end.
     public void Extend(long now) { if (Live(now)) armedUntil = now + ArmMilliseconds; }
     public bool Live(long now)
@@ -155,6 +167,13 @@ class SubmissionIntent
         if (confirm) { Confirming = true; confirmUntil = now + ConfirmMilliseconds; }
         else Reset();
         return true;
+    }
+    // Whether this tap comes shortly after the time to confirm. Only the first one, so that the next can dictate again.
+    public bool Missed(long now)
+    {
+        bool late = Live(now) && !Confirming && confirmUntil != 0 && now < confirmUntil + LateMilliseconds;
+        confirmUntil = Confirming ? confirmUntil : 0;
+        return late;
     }
     public bool Confirm(long now)
     {

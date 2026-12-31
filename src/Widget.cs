@@ -622,7 +622,7 @@ partial class Widget : Window
                 if (apps == null || apps.Cast<object>().Any(x => !(x is string) || string.IsNullOrWhiteSpace((string)x))) Block();
                 else allowedApps = apps.Cast<string>().Select(ProcessName).ToArray();
             }
-            confirmPower = (bool)get("confirmPower", true);
+            confirmPower = (bool)get("confirmPower", confirmPower);
             var keys = ((System.Collections.IEnumerable)get("keys", Defaults)).Cast<string>().ToArray();
             for (int i = 0; i < Math.Min(keys.Length, shortcuts.Length); i++) shortcuts[i] = Shortcut.Parse(keys[i]) ?? shortcuts[i];
             paused = (bool)get("paused", paused);
