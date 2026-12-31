@@ -300,16 +300,17 @@ partial class Widget : Window
         }
     }
 
-    // How the mic is connected: the Bluetooth sign, or the receiver with its plug. Faint while it is not.
+    // How the mic is connected: the Bluetooth sign, or the USB sign for the receiver. Faint while it is not.
     UIElement LinkIcon()
     {
         var icon = new System.Windows.Shapes.Path
         {
-            Data = Geometry.Parse(Wireless ? "M0.5,3 L6,8.2 L3.2,10.8 L3.2,0.2 L6,2.8 L0.5,8" : "M0.5,3.5 L7.5,3.5 L7.5,10.5 L0.5,10.5 Z M2.5,3.5 L2.5,0.5 L5.5,0.5 L5.5,3.5 M2.7,7 L5.3,7"),
+            Data = Geometry.Parse(Wireless ? "M0.5,3 L6,8.2 L3.2,10.8 L3.2,0.2 L6,2.8 L0.5,8" : "M4.5,2.5 L4.5,10.5 M4.5,0.4 L5.7,2.5 L3.3,2.5 Z M3.5,11 A1,1 0 1 1 5.5,11 A1,1 0 1 1 3.5,11 Z M4.5,9 L1.2,7 M1.2,7 L1.2,5 M0.6,4.8 A0.6,0.6 0 1 1 1.8,4.8 A0.6,0.6 0 1 1 0.6,4.8 Z M4.5,7.6 L7.8,5.6 M7.8,5.6 L7.8,4 M7.2,3 L8.4,3 L8.4,4.2 L7.2,4.2 Z"),
             Stroke = White(Attached ? (byte)0xE0 : (byte)0x50), StrokeThickness = 1.1, StrokeLineJoin = PenLineJoin.Round, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round,
             VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 9, 0),
             ToolTip = !Attached ? "Plug in the receiver, or connect the mic over Bluetooth" : Wireless ? "Connected over Bluetooth" : "Connected through the receiver",
         };
+        if (!Wireless) icon.Fill = icon.Stroke; // its lines are single strokes, so only the arrow, dots and square fill
         System.Windows.Automation.AutomationProperties.SetName(icon, !Attached ? "no connection" : Wireless ? "Bluetooth" : "receiver");
         return icon;
     }
