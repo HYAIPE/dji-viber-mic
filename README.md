@@ -1,8 +1,13 @@
 # DJI Viber Mic for Windows
 
-Use a first-generation DJI Mic Mini and its USB receiver to dictate into a focused text field and trigger its submit shortcut. The compact, always-on-top widget is a native C# Windows application. V1 is receiver-based. Direct Bluetooth is experimental research.
+Dictate and send with the two buttons on a DJI Mic Mini, without touching the keyboard.
+
+1. **Tap the mic button and talk.** Windows types your words where the cursor is.
+2. **Tap the power button.** The widget turns the mic off, waits for your last words and presses Enter.
 
 ![DJI Mic Mini and the floating widget](docs/widget.png)
+
+A small native C# widget for Windows 11 that stays on top. V1 works through the USB receiver of the first-generation Mic Mini. Direct Bluetooth is experimental research.
 
 ## Install
 
@@ -11,23 +16,28 @@ You need Windows 11, a first-generation DJI Mic Mini receiver (`2CA3:4011`) and 
 1. Choose **Code → Download ZIP** at the top of this page and unpack it into a new folder that only you use. Or clone the repository.
 2. Run `widget.bat`. It builds the widget from the source in that folder with the compiler that comes with Windows, then starts it. Windows may ask first, because the file came from the internet.
 3. Choose **Wireless Mic Rx** as the input in the Windows sound settings.
-4. For the power button, right-click the widget and choose **Power button presses Enter**. It needs administrator permission once. The rest works without it.
-5. Try it in a blank Notepad document first.
+4. To send with the power button, right-click the widget and choose **Power button presses Enter**. It needs administrator permission once. The rest works without it.
+5. Try it in a blank Notepad document first: tap mic, talk, tap power.
 
 There is no finished release yet. This is an alpha: the logic is tested without hardware, while [tests with real microphones](docs/HARDWARE-COMPATIBILITY.md) are still open.
 
 ## Use
 
-| Gesture | Default action |
+| You do | What happens |
 | --- | --- |
-| Tap the link/mic button and talk | Start dictation with Win+H. Another tap stops it, but you can leave that to the power button. |
-| Tap power | Stop dictation, wait for the last words and press Enter in the text box you dictated into. Works once per dictation, until two minutes after it ends. |
-| Tap mic while the widget shows **sending** | Cancel the pending shortcut. Manual Enter, pausing and detected focus or connection changes also invalidate the action. |
-| Click the widget's Enter row | Request the configured shortcut directly for the focused target. |
+| Tap the mic button and talk | Voice typing starts (Win+H). |
+| Tap the power button | Voice typing stops, then Enter is pressed. The widget shows **sending…** for a moment. |
+| Tap the mic button again instead | Voice typing stops and nothing is sent. Power still sends it for the next two minutes. |
+| Tap the mic button during **sending…** | Nothing is sent. |
+| Click the widget's **enter** row | Enter is pressed without the power button. |
+
+If you switch to another window before you tap power, nothing is sent, and the widget says why.
+
+**Power sends without asking.** An accidental tap within two minutes of a dictation sends too, as long as the same text box is in front. So can another program that changes noise cancelling, since that is how the widget notices the button. To be asked first, right-click the widget and turn on **Confirm power with mic button**. Power then shows **mic button to confirm**, and a mic tap within four seconds sends. If you miss that, tap power again.
+
+### Settings and limits
 
 **Power button presses Enter** sets up the receiver's status channel. Only the unbound `MI_06` interface is eligible for automatic setup. The dialog shows the device instance and asks for administrator permission. Standard audio and the mic button use separate interfaces. The same menu recovers a recorded installation. Earlier installations without a recovery record need manual review. See the [driver and recovery guide](docs/TROUBLESHOOTING.md).
-
-Power sends without asking. The widget only sees that noise cancelling changed, so an accidental tap or another program that changes it can also send, for up to two minutes after a dictation and only while the same text box has the focus. To be asked first, turn on **Confirm power with mic button** in the menu. Power then shows **mic button to confirm**, and a tap of the mic button within four seconds sends. If you miss that, tap power again.
 
 Power taps that the widget uses are followed by switching noise cancelling back. Unarmed power taps retain their normal noise-cancellation effect. Pause before using DJI configuration software. Mixed transmitter states cannot be restored with the broadcast command. The utility checks transfer completion and subsequent status when attempting restoration.
 
