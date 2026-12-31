@@ -123,6 +123,8 @@ partial class Widget
     }
 
     internal Func<string> FindReceiver = Driver.Device; // the tests have their own
+    // Whether both buttons can be seen, through the receiver or over Bluetooth.
+    bool Linked { get { return bluetooth.Ready || (receiver.Attached && power.Ready && !power.Closed); } }
 
     // Returns whether the tap was meant for the widget, so that noise cancelling has to be put back.
     bool SendNow()
@@ -143,7 +145,7 @@ partial class Widget
             atEvent = generation;
             overtaken = Now() - resumed < Overtake;
         }
-        try { if (FindReceiver() == null) return false; }
+        try { if (!bluetooth.Ready && FindReceiver() == null) return false; }
         catch (Exception) { Say("check receiver connection"); return false; }
         lock (actions)
         {
@@ -151,7 +153,7 @@ partial class Widget
             if (intent.Armed && WindowsDictation && (!mic.State.Present || mic.State.Other != null ||
                 (!overtaken && !listeningAtArm && mic.LastVoice == voiceAtArm)))
             { Say("check Windows voice typing"); return true; }
-            if (paused || hookFailed || sending || stopping || !receiver.Attached || !power.Ready ||
+            if (paused || hookFailed || sending || stopping || !Linked ||
                 armedGeneration != generation || target.Left || !target.Matches(armedTarget) || !target.Permitted(allowedApps) ||
                 !intent.Power(Now(), confirmPower && !overtaken)) return false;
             if (confirmPower && !overtaken) Show(delegate { Confirming = AwaitingConfirmation(); });
@@ -181,7 +183,7 @@ partial class Widget
             Func<string> changed = delegate
             {
                 if (token != Volatile.Read(ref generation) || paused || hookFailed) return "cancelled";
-                if (physical && (!receiver.Attached || !power.Ready || power.Closed)) return "receiver changed";
+                if (physical && !Linked) return "receiver changed";
                 if (physical && windows && (!mic.State.Present || mic.State.Other != null)) return "mic changed";
                 return target.Left ? "window changed" : null;
             };

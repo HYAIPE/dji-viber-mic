@@ -2,6 +2,9 @@
 
 ## 1.0.0-alpha.1 (unreleased)
 
+- Work without the receiver over Bluetooth, as an experiment. Both buttons and the voice come through the mic's serial channel. Needs VB-CABLE.
+- Show with an icon whether the mic is connected through the receiver or over Bluetooth.
+- Replace the Bluetooth LE probe, which could not find this mic, with the connection itself.
 - Send with one power tap, only into the text box from the last dictation. A mic-button confirmation is optional. Settings saved by an earlier build keep their choice.
 - Accept a confirmation that the receiver reports before the power tap, and never let one that comes shortly too late turn the microphone on.
 - Invalidate pending work on pause, observed focus change, manual Enter and receiver changes. Guard delayed dictation-stop shortcuts.

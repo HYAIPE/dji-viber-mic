@@ -16,7 +16,7 @@ try {
   $exe = Get-Item (Join-Path $bundle 'DJI Vibe Mic.exe')
   if ($exe.VersionInfo.ProductVersion -ne $version) { throw 'Unexpected candidate version.' }
   $files = 'README.md','LICENSE','THIRD-PARTY-NOTICES.md','CHANGELOG.md','CONTRIBUTING.md','SECURITY.md','ROADMAP.md','widget.bat',
-    'docs/*.md','docs/*.png','src/*.cs','src/*.ps1','src/app.manifest','test/Tests.cs','experiments/bluetooth/Probe.ps1'
+    'docs/*.md','docs/*.png','src/*.cs','src/*.ps1','src/app.manifest','test/Tests.cs'
   foreach ($pattern in $files) {
     $parent = Split-Path $pattern
     $destination = if ($parent) { Join-Path $bundle $parent } else { $bundle }

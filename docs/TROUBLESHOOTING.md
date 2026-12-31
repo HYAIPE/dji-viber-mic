@@ -15,10 +15,18 @@ pnputil /enum-devices /connected /deviceid "USB\VID_2CA3&PID_4011&MI_06" /ids
 
 ## What the widget shows
 
-| Not set up yet | No receiver | Another microphone |
+| Not set up yet | Not connected | Another microphone |
 | --- | --- | --- |
-| ![The power button is not set up](before-setup.png) | ![The receiver is not plugged in](no-receiver.png) | ![Windows uses another microphone](other-mic.png) |
-| Without the power button, say "press enter" or click the Enter row. | Plug the receiver in. The widget finds it by itself. | Click the yellow line and choose **Wireless Mic Rx**. |
+| ![The power button is not set up](before-setup.png) | ![The mic is not connected](no-receiver.png) | ![Windows uses another microphone](other-mic.png) |
+| Without the power button, say "press enter" or click the Enter row. | Plug the receiver in, or connect the mic over Bluetooth. The widget finds it by itself. | Click the yellow line and choose **Wireless Mic Rx**, or **CABLE Output** for Bluetooth. |
+
+## Bluetooth
+
+- **needs VB-CABLE**: the buttons work, but Windows cannot hear the mic yet. Install [VB-CABLE](https://vb-audio.com/Cable/), restart Windows if it asks, and choose **CABLE Output** as the input.
+- **used as a headset**: the mic is connected but sends nothing, usually because a program records from **Headset (DJI Mic Mini-…)**. Choose **CABLE Output** in that program and in Windows, also as the default for calls. The widget reconnects a few seconds after the recording ends.
+- **mic not connected** although Windows shows it as connected: only one first-generation Mic Mini may be connected, and no other program may use its serial port. Turn the mic off and on again.
+- Music or other sounds end up in the text: the output of Windows is set to **CABLE Input**. Choose your speakers or headphones.
+- The first second after connecting, taps do nothing. A tap that arrives over half a second late does nothing either.
 
 ## Dictation and focus
 

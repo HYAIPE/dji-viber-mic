@@ -32,7 +32,7 @@ Run `powershell -NoProfile -ExecutionPolicy Bypass -File src/package.ps1` to cre
 | Area | Paths |
 | --- | --- |
 | Application and build | `src/Actions.cs` (new), `src/Driver.cs`, `src/Keys.cs`, `src/Mic.cs`, `src/Power.cs`, `src/Receiver.cs`, `src/Send.cs`, `src/Stop.cs`, `src/Widget.cs`, `src/build.ps1`, `src/package.ps1` (new) |
-| Regression and experimental tools | `test/Tests.cs`, `experiments/bluetooth/Probe.ps1` (new) |
+| Regression tests | `test/Tests.cs` |
 | Artwork | `docs/widget.png` |
 | Project and notices | `.gitignore`, `README.md`, `CHANGELOG.md`, `CONTRIBUTING.md`, `ROADMAP.md`, `SECURITY.md`, `THIRD-PARTY-NOTICES.md` |
 | Technical documentation | `docs/AUDIT.md`, `docs/BLUETOOTH.md`, `docs/HARDWARE-COMPATIBILITY.md`, `docs/RELEASE.md`, `docs/TESTING.md`, `docs/TROUBLESHOOTING.md` |

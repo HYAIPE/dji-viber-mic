@@ -28,6 +28,9 @@ class Mic
     // Milliseconds since something was heard that is as loud as speech.
     public long SinceLoud { get { return Watch.ElapsedMilliseconds - Interlocked.Read(ref lastLoud); } }
     const double Loud = 0.04;
+    // With Bluetooth, Windows listens to the end of a virtual cable, and the widget knows itself how loud the voice is.
+    public Func<double> Wireless;
+    public volatile bool Cabled;
 
     public void Start()
     {
@@ -40,16 +43,18 @@ class Mic
         IDevice mic = null, standard = null;
         string other = null, listener = null;
         int devicesAge = Old, listenerAge = Old; // milliseconds since they were looked up
+        bool cabled = false;
         while (true)
         {
             try
             {
                 if (devices == null) devices = (IDevices)(object)new DeviceEnumerator();
+                if (cabled != Cabled) { cabled = !cabled; devicesAge = listenerAge = Old; }
                 if (devicesAge >= 3000)
                 {
                     devicesAge = 0;
                     Release(mic); mic = null; Release(standard); standard = null;
-                    mic = Find(devices);
+                    mic = cabled ? Cable.Find(devices, 1) : Find(devices, 1, delegate(IDevice d) { string path = Property(d, PathKey, 2); return path != null && path.IndexOf(Id, StringComparison.OrdinalIgnoreCase) >= 0; });
                     standard = null;
                     devices.GetDefault(1, 0, out standard);
                     other = standard == null || (mic != null && IdOf(mic) == IdOf(standard)) ? null : Property(standard, NameKey, 14);
@@ -61,7 +66,7 @@ class Mic
                     if (listener == null && other != null) listener = ListenerOf(standard);
                 }
                 if (listener == "voice typing") Interlocked.Exchange(ref lastVoice, Watch.ElapsedMilliseconds);
-                state = new MicState { Present = mic != null, Other = other, Listener = listener, Peak = listener == null || mic == null ? 0 : PeakOf(mic) };
+                state = new MicState { Present = mic != null, Other = other, Listener = listener, Peak = listener == null || mic == null ? 0 : cabled ? Wireless() : PeakOf(mic) };
                 if (state.Peak > Loud) Interlocked.Exchange(ref lastLoud, Watch.ElapsedMilliseconds);
             }
             catch (Exception) { listener = other = null; Release(devices); devices = null; state = new MicState(); devicesAge = listenerAge = Old; Thread.Sleep(1000); } // unplugged at the wrong moment
@@ -73,10 +78,10 @@ class Mic
         }
     }
 
-    static IDevice Find(IDevices devices)
+    internal static IDevice Find(IDevices devices, int flow, Func<IDevice, bool> wanted)
     {
         IDeviceList list;
-        if (devices.List(1, 1, out list) != 0) return null;
+        if (devices.List(flow, 1, out list) != 0) return null;
         try
         {
             int count;
@@ -85,8 +90,7 @@ class Mic
             {
                 IDevice d;
                 if (list.Item(i, out d) != 0) continue;
-                var path = Property(d, PathKey, 2);
-                if (path != null && path.IndexOf(Id, StringComparison.OrdinalIgnoreCase) >= 0) return d;
+                if (wanted(d)) return d;
                 Release(d);
             }
             return null;
@@ -133,7 +137,7 @@ class Mic
         finally { Release(meter); }
     }
 
-    static T Activate<T>(IDevice d)
+    internal static T Activate<T>(IDevice d)
     {
         var id = typeof(T).GUID;
         object o;
@@ -141,7 +145,10 @@ class Mic
         return (T)o;
     }
 
-    static readonly Guid NameKey = new Guid("a45c254e-df1c-4efd-8020-67d146a850e0"), PathKey = new Guid("b3f8fa53-0004-438e-9003-51a46e139bfc");
+    static readonly Guid NameKey = new Guid("a45c254e-df1c-4efd-8020-67d146a850e0"), PathKey = new Guid("b3f8fa53-0004-438e-9003-51a46e139bfc"),
+        DriverKey = new Guid("026e516e-b814-414b-83cd-856d6fef4822");
+    internal static string Name(IDevice d) { return Property(d, NameKey, 14); }
+    internal static string Driver(IDevice d) { return Property(d, DriverKey, 2); }
 
     static string Property(IDevice d, Guid set, int id)
     {
@@ -159,7 +166,7 @@ class Mic
         finally { Release(store); }
     }
 
-    static void Release(object o) { if (o != null) Marshal.ReleaseComObject(o); }
+    internal static void Release(object o) { if (o != null) Marshal.ReleaseComObject(o); }
 
     [DllImport("ole32.dll")] static extern int PropVariantClear(ref Variant v);
 }

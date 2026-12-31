@@ -4,4 +4,4 @@
 
 **V1.1 reliability** targets repeatable driver recovery across Windows builds, measured latency, long-running stability and an expanded hardware matrix.
 
-**V2 Bluetooth** starts with a separate read-only discovery experiment. Button availability and simultaneous audio are outstanding feasibility questions. Additional DJI transmitter models require their own evidence. [Feasibility and proposed architecture](docs/BLUETOOTH.md)
+**V2 Bluetooth** is in the widget as an experiment: both buttons and the voice, through a virtual audio cable. Open are more computers and Bluetooth adapters, long dictations, sleep and wake, and doing without the separate cable. Additional DJI transmitter models require their own evidence. [How it works and what was measured](docs/BLUETOOTH.md)

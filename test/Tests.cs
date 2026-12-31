@@ -55,6 +55,10 @@ static class Tests
         Rights();
         DoubleEnter();
         Flows();
+        RadioStream();
+        BluetoothTaps();
+        VoiceDecoder();
+        OverBluetooth();
         LevelScale();
         Console.WriteLine(passed + " checks passed, " + failed + " failed");
         return failed == 0 ? 0 : 1;
@@ -789,6 +793,244 @@ static class Tests
         Check(Widget.Filled(0.1, 32) > 10 && Widget.Filled(0.1, 32) < 28, "speech is in between");
     }
 
+    // ---- Bluetooth ----
+
+    // Reports of three firmware versions, button up and down, published by github.com/jtc268 and github.com/Lucas-learner. No voice in them.
+    static readonly string[] Reported =
+    {
+        "5516052D190000017759022000010020000000000000", "5516052C190000017797022001010020000000000000",
+        "551605041900000177E6000000050008000000000000", "55160507190000017728000001050008000000000000",
+        "55160501190000017794100000040008000000000000", "5516050819000001775A100001040008000000000000",
+    };
+
+    // One report with the button and noise cancelling as wanted, and a checksum that fits.
+    static byte[] Report(bool down, bool noise)
+    {
+        var r = Bytes(Reported[2]);
+        r[12] = (byte)(down ? 1 : 0);
+        r[11] = (byte)(noise ? 0x80 : 0);
+        r[9] = Radio.Checksum(r);
+        return r;
+    }
+
+    // The way the mic sends them: 5 frames a packet, one byte of the report in each.
+    static byte[] Stream(IEnumerable<byte[]> reports, int number = 0)
+    {
+        var status = reports.SelectMany(r => r).ToArray();
+        var all = new List<byte>();
+        for (int i = 0; i < status.Length; i += 5)
+        {
+            int count = Math.Min(5, status.Length - i);
+            all.AddRange(new byte[] { 0xAA, (byte)(count << 2), 3 });
+            for (int f = i; f < i + count; f++)
+            {
+                var frame = new byte[125];
+                frame[6] = 0x55; frame[10] = 0x10; frame[11] = status[f]; frame[12] = (byte)(f + number);
+                all.AddRange(frame);
+            }
+            all.AddRange(new byte[] { 0xAA, 0x55, 0xA5, 0xA5 });
+        }
+        return all.ToArray();
+    }
+
+    static void RadioStream()
+    {
+        for (int v = 0; v < 6; v += 2)
+        {
+            var wire = Stream(new[] { Bytes(Reported[v]), Bytes(Reported[v + 1]), Bytes(Reported[v]) });
+            int wrong = 0, sounds = 0;
+            for (int cut = 0; cut <= wire.Length; cut += 7)
+            {
+                string seen = "";
+                var radio = new Radio { Report = r => seen += r[12], Sound = (lost, frame) => { sounds++; if (lost != 0 || frame.Length != 111) wrong++; } };
+                radio.Feed(wire, cut);
+                radio.Feed(wire.Skip(cut).ToArray(), wire.Length - cut);
+                if (seen != "010" || radio.Gaps != 0 || radio.Elapsed != 330) wrong++;
+            }
+            Check(wrong == 0 && sounds == 66 * (wire.Length / 7 + 1), "a press cut anywhere, firmware " + v / 2);
+            var good = Bytes(Reported[v + 1]);
+            Check(Radio.Checksum(good) == good[9] && Enumerable.Range(0, 96).All(bit => { var r = (byte[])good.Clone(); r[10 + bit / 8] ^= (byte)(1 << bit % 8); return Radio.Checksum(r) != r[9]; }), "every flipped bit is noticed");
+        }
+        var press = Report(true, false);
+        press[15] ^= 1; // damaged on the way, so the checksum is wrong
+        string kept = "";
+        int missed = 0;
+        var strict = new Radio { Report = r => kept += r[12], Gap = () => missed++ };
+        var mixed = Stream(new[] { Report(false, false), press, Report(false, false) });
+        strict.Feed(mixed, mixed.Length);
+        Check(kept == "00" && missed == 1, "a report with a wrong checksum is not used: " + kept);
+
+        // A lost packet, garbage in between, and starting in the middle.
+        int reports = 0, gaps = 0;
+        var damaged = new Radio { Report = r => reports++, Gap = () => gaps++ };
+        var up = Report(false, false);
+        var part = Stream(Enumerable.Repeat(up, 5));
+        damaged.Feed(part, part.Length);
+        var more = Stream(Enumerable.Repeat(up, 5), 110 + 5);
+        damaged.Feed(more, more.Length);
+        Check(reports >= 9 && gaps == 1 && damaged.Elapsed == 1125, "a lost packet: " + reports + " reports, " + gaps + " gap, " + damaged.Elapsed + " ms");
+        damaged.Feed(new byte[] { 1, 2, 0xAA, 0xFF, 0xFF }, 5);
+        Check(gaps == 2, "garbage is a gap");
+        reports = 0;
+        var late = new Radio { Report = r => reports++ };
+        late.Feed(part.Skip(300).ToArray(), part.Length - 300);
+        Check(reports >= 3, "starts in the middle: " + reports);
+    }
+
+    // Plays reports to the rules, one every 110 ms, and returns what they made of it. u up, d down, U and D with noise cancelling, x something missed.
+    static string Tapped(string reports, Taps taps = null, long start = 0, int late = 0)
+    {
+        taps = taps ?? new Taps();
+        string seen = "";
+        for (int i = 0; i < reports.Length; i++)
+        {
+            char c = reports[i];
+            if (c == 'x') { taps.Lose(); continue; }
+            int s = taps.See(Report(c == 'd' || c == 'D', c == 'U' || c == 'D'), start + i * 110 + (i >= reports.Length / 2 ? late : 0), i * 110);
+            seen += (s & Taps.Mic) != 0 ? "M" : (s & Taps.Power) != 0 ? "P" : "";
+        }
+        return seen;
+    }
+
+    static void BluetoothTaps()
+    {
+        string calm = new string('u', 12);
+        Check(Tapped(calm + "duuuuuuu") == "M", "a tap of the mic button");
+        Check(Tapped(calm + "ddddddddddddu") == "M", "a long press is one tap");
+        Check(Tapped(calm + "duduuuuuuuud") == "MM", "bouncing is not a second tap, a later one is: " + Tapped(calm + "duduuuuuuuud"));
+        Check(Tapped(calm + "UUUUUU") == "P" && Tapped(calm + "UUUUUuuuuuu") == "PP", "every tap of the power button, on and off");
+        Check(Tapped(calm + "UuUu") == "P", "flickering is one tap");
+        Check(Tapped(new string('U', 20)) == "" && Tapped(new string('d', 20)) == "", "how it is at first is not a tap");
+        Check(Tapped("uuudUuu") == "", "nothing counts in the first second");
+        Check(Tapped(calm + "xduuuuu") == "" && Tapped(calm + "xUUUUUU") == "", "nor right after something was missed");
+        Check(Tapped(calm + "x" + calm + "du") == "M", "but later it does");
+        Check(Tapped(calm + calm + "u" + "du" + new string('u', 25), late: 600) == "M", "in time before a delay");
+        Check(Tapped(new string('u', 25) + "du" + new string('u', 5), late: 600) == "", "a tap that arrives 0.6 seconds late does nothing");
+        Check(Tapped(new string('u', 25) + "du" + new string('u', 5), late: 300) == "M", "0.3 seconds are fine");
+        var drift = new Taps();
+        for (int i = 0; i < 65000; i++) drift.See(Report(false, false), (long)(i * 110 * 1.0001), i * 110L); // two hours with clocks that differ by 0.01 %
+        Check(drift.See(Report(true, false), (long)(65000 * 110 * 1.0001), 65000 * 110L) == Taps.Mic, "still counts after two hours");
+        foreach (string name in new[] { "DJI Mic Mini-1A2B3C", "DJI Mic Mini-EEEEEE" }) Check(Bluetooth.IsMini(name), name);
+        foreach (string name in new[] { null, "", "DJI Mic Mini", "DJI Mic Mini 2-1A2B3C", "DJI Mic Mini 2S-1A2B3C", "My DJI Mic Mini-1A2B3C", "DJI Mic Mini-1A2B3C\n", "DJI-MICX-1A2B" }) Check(!Bluetooth.IsMini(name), "not a first Mic Mini: " + name);
+        Check(Cable.Is("VB-Audio Virtual Cable") && !Cable.Is("VB-Audio Voicemeeter VAIO") && !Cable.Is(null), "the virtual cable");
+    }
+
+    // 12 frames made by the encoder of Google's liblc3 from tones, noise and clicks, and what its decoder makes of them. The seventh counts as lost.
+    static void VoiceDecoder()
+    {
+        var data = Convert.FromBase64String(
+            "CJB0F0wklr+ODnakBwiuOtQBkrUXcA7OUqYvSlVMrPepqlMz4NO//+2Baped4ePpgrQ7TAR0OFmd2MnLEosOmX46d+iUlXBfRAtMXyz1iV3My7AQCsJLWFLve51GlaL+IgxbtzUpAKGjtKw6dhMU/W" +
+            "WtjT4/jgInOu/S5Hfr4iiB+EByh2g/mfQgm3S9KmvwDl+L68x4+iCD5ETcLhmVzKVZDBHBB/P6OHh4eOOOOM3sfjDjTD0E0GjySWyKjDTjjIOQ8PjMXCtoSyDoLWBgW6gbRA+mZneCpEvlNTsa/z0l" +
+            "gJ1sWvMHkuWlK3LCCr90BZ9jSb9zAphkv2xO8Pe/W3wJGHXrnpwsIXnA2fx6ZNe4mAlYatszGMpwpPwviYdg5GByZhtveOMhyzXSQ6QfgdgNvCH8OYJZ+zR7Hq+BwpCCtHLJ5qdaWL/mtTsa/gvm9t" +
+            "ClJFYr6P+fE+ZrGiJw3Tr1UbwqjzNYAspmnKtuAmIdK3x9o0ZPsHut/ooLE2GVVI8dMvJ4yNcAn4eHhxxxxxxjiPM0T1Oua/Uz0bNccdJkD4fwZPw490zS3SX1ySZpqVn7podXav/mtVsaDU+HMhze" +
+            "inCbHl6RToyApSZFEBC1W4EjL1miaCM0M97v7gfikjj9Iee08FY3v5Hmk5+BRM8/kPn25K8FY4jofB+awbJZn5kkuNzAF44KMFnEg8tf0npNf6yv6J0aem2H7K6gtSW4TSYtQim5NyMc44IK0JAEey" +
+            "Gh4FPtGuXJczIiIUB2c5ujfe+rgkpnheXQIZ4vNpq89DEvVq2mwD+0imTT+yYbCLGdrWQW3nJoucb4kpIpGkb8AmvyehBYlj4CbACJmwuiyt7CfgyTK2GDKF62x5cahn3k7ujYhwMc2EqygzVXh7FB" +
+            "eFpKiyZ2yCG8/5FiGz5OdeJjlbaaqFpknxE5Qab0vEp+oSwylk1Wba+me4xmCSIjzrhXXMJtFeW5fDmjkqK2hU+NsXiumsCoCgCM6geZPuX750nnjeR6apCJcGXeVfpn0/h4hwsc2vaYwdLgi7dXkU" +
+            "bubwZ3av5WVE2/0GOqwktjyAWz1AWlbXVjT4iQTDgNYbi8/wE0/anCUAvHBT9OTMrvm+aEyOxdLT0iQkSbRwAJFMsEsWJH5idmkdrPS055M7GsC2pBBrTVlJg7xhcOdajYhwMcFjE/w6xKskS/F+1v" +
+            "AipJfHnFEhGY3C/ocE+DUoXhRZtL+fWqlr+i4iCAnL4Km1g+Y3aEQUiA60Semt8H+Ug98vF9WqitVUqlWoqyUqrsirSYjGuuB1FO9VWV5ABqO+y3O5YMQ3bP/WFaHE/ZniscFQzLMcW1wj0MDTKv+c" +
+            "AgBTeslafnTw2QadSp5Bmty4LeQjjsljMxV+8wLMPGZhfBrbCYdDlDTkWBbHp3Hp7lffrQvgYub8klJVVttqpSSSVWtbYbw8AAgXZEotE6HOFI3VESZ1w0G4J/OojYnbscBJ2hufm9rR9YOwYsGJnM" +
+            "8nU6vwk99iJNOrPaQhxFmIw/YQ8hgVqnDovhuzPfVeRazOivkq318kN/IGy2my9WySZsbJk6Yxsgi2mdj4G8JDQ2OT8b0uANGlOdpsEGoxu2DXGem4Wt+yp5eWjYvascCNMpixXm0zoK5wDJXsyb/7" +
+            "VGuLL8Kb/ZHQ9Xn+gNtfqOuJmzKGk/VVEWCpyvOkEppy7qP9TGwL2B59M3kQf6ihITpi+0LeQ3WUNY2TiJeNJkbOQkQtY0vk4gqBmkkSRsxZ/nmgP1xnQENFrYncMc");
+        int[] expected =
+        {
+            0, -59, -12, 26878, -5223, -22667, 36506, -25284, -5528, 36422, -47076, 29359,
+            6759, -39417, 48776, -29667, -5274, 33934, -39126, 19429, 10345, -29468, 25294, -1579,
+            -24248, 32699, -17167, -6323, 9568, -24343, 13515, 23007, -14772, -5996, 21299, -8531,
+            -20160, -27542, -8173, 4848, -11049, 18206, -11439, -9025, 8440, 4054, 24175, 3807,
+            -8583, -2541, 9686, -627, 378, 139, -115, 156, 317, 8310, -261, -262,
+            405, -209, 128, 300, -790, 243, -367, 236, 97, -84, 384, -312
+        };
+        var voice = new Voice();
+        var pcm = new float[Voice.Samples];
+        int refused = 0, at = 0;
+        double worst = 0;
+        for (int f = 0; f < 12; f++)
+        {
+            if (!voice.Decode(f == 6 ? null : data.Skip(f * Voice.Bytes).Take(Voice.Bytes).ToArray(), pcm)) refused++;
+            for (int i = 20; i < Voice.Samples; i += 40) worst = Math.Max(worst, Math.Abs(pcm[i] * 100000 - expected[at++]));
+        }
+        Check(refused == 1 && at == 72 && worst < 2, "the voice sounds like Google's decoder: " + refused + " refused, off by " + worst.ToString("0.0") + " of 100000");
+        var random = new Random(1);
+        bool sane = true;
+        for (int n = 0; n < 20000; n++)
+        {
+            var frame = new byte[Voice.Bytes];
+            random.NextBytes(frame);
+            voice.Decode(frame, pcm);
+            foreach (float x in pcm) sane &= x >= -1 && x <= 1; // false for something that is not a number, too
+        }
+        Check(sane, "garbage neither crashes it nor gets louder than allowed");
+        for (int n = 0; n < 200; n++) voice.Decode(null, pcm);
+        Check(pcm.All(x => Math.Abs(x) < 0.001), "without voice it fades to silence");
+    }
+
+    // The same taps without the receiver.
+    static void OverBluetooth()
+    {
+        Func<bool, Desk> wireless = delegate(bool confirm)
+        {
+            var desk = new Desk(confirm);
+            Set(Field(desk.W, "receiver"), "attached", false);
+            ((PowerButton)Field(desk.W, "power")).Ready = false;
+            ((Bluetooth)Field(desk.W, "bluetooth")).Ready = true;
+            desk.W.FindReceiver = delegate { return null; };
+            return desk;
+        };
+        var d = wireless(false);
+        d.Mic();
+        Check(d.Power() && d.Finish() == "Win+H Win+H Enter" && !Hears(d), "Bluetooth: mic, talk, power: " + d.Typed);
+        Check(!d.Power() && d.Finish() == "Win+H Win+H Enter", "Bluetooth: once only: " + d.Typed);
+        d = wireless(true);
+        d.Mic(); d.Mic();
+        Check(d.Power() && d.Waiting, "Bluetooth: asks if wanted");
+        d.Mic();
+        Check(d.Finish() == "Win+H Win+H Enter", "Bluetooth: and then sends: " + d.Typed);
+        d = wireless(false);
+        d.Mic(); d.Mic(); d.Box = Desk.Place(200, 201);
+        Call(d.W, "CheckFocus");
+        Check(!d.Power() && d.Finish() == "Win+H Win+H", "Bluetooth: never into another window: " + d.Typed);
+        d = wireless(false);
+        d.Mic(); d.Talk(); d.Power(); Pump(100);
+        ((Bluetooth)Field(d.W, "bluetooth")).Ready = false;
+        Check(!d.Finish().Contains("Enter") && StatusOf(d.W) == "not sent: receiver changed", "Bluetooth: nothing is sent after the connection broke: " + d.Typed + ", " + StatusOf(d.W));
+        d = wireless(false);
+        d.Mic(); d.Mic();
+        ((Bluetooth)Field(d.W, "bluetooth")).Ready = false;
+        Check(!d.Power() && d.Finish() == "Win+H Win+H", "Bluetooth: nor before it is back: " + d.Typed);
+        d = wireless(false);
+        d.Mic(); d.Mic();
+        Set(Field(d.W, "mic"), "state", new MicState { Present = false });
+        Check(d.Power() && d.Finish() == "Win+H Win+H" && d.Status == "check Windows voice typing", "Bluetooth: not without the cable: " + d.Typed);
+
+        // Both at once: a receiver without its mic is plugged in, and the mic is on Bluetooth.
+        foreach (bool channel in new[] { true, false })
+        {
+            d = wireless(false);
+            Set(Field(d.W, "receiver"), "attached", true);
+            ((PowerButton)Field(d.W, "power")).Ready = channel;
+            d.Mic();
+            Check(d.Power() && d.Finish() == "Win+H Win+H Enter", "Bluetooth: also next to a receiver: " + d.Typed);
+        }
+        // The one that is left takes over, but not in the middle of sending.
+        d = new Desk(false);
+        ((Bluetooth)Field(d.W, "bluetooth")).Ready = false;
+        d.Mic();
+        Check(d.Power() && d.Finish() == "Win+H Win+H Enter", "the receiver works after Bluetooth is gone: " + d.Typed);
+
+        Func<Widget, string> icon = delegate(Widget shown)
+        {
+            return System.Windows.Automation.AutomationProperties.GetName((UIElement)typeof(Widget).GetMethod("LinkIcon", Hidden).Invoke(shown, null));
+        };
+        Check(icon(new Widget { Attached = true }) == "receiver" && icon(new Widget { Attached = true, Wireless = true }) == "Bluetooth" && icon(new Widget()) == "no connection", "the icon shows how the mic is connected");
+        Check((bool)Field(new Widget(), "useBluetooth"), "Bluetooth is used unless turned off");
+        var w = new Widget { Attached = true, Wireless = true, PowerReady = true, Sound = new MicState() };
+        Check(StatusOf(w) == "needs VB-CABLE", "says that it needs a cable");
+        w.Sound = new MicState { Present = true };
+        Check(StatusOf(w) == "ready", "and is ready with one");
+        w.Attached = false; w.Missing = "used as a headset";
+        Check(StatusOf(w) == "used as a headset", "says why there are no buttons");
+    }
+
     // ---- Pictures ----
 
     static void Shots(string folder)
@@ -811,6 +1053,10 @@ static class Tests
         shot("not-sent", delegate(Widget w) { w.Message = "not sent: window changed"; });
         shot("unplugged", delegate(Widget w) { w.Attached = false; });
         shot("other-mic", delegate(Widget w) { w.Sound = new MicState { Present = true, Other = "Headset Microphone (USB Audio Device)" }; });
+        shot("bluetooth", delegate(Widget w) { w.Wireless = true; });
+        shot("bluetooth-listening", delegate(Widget w) { w.Wireless = true; w.Sound = speaking; });
+        shot("no-cable", delegate(Widget w) { w.Wireless = true; w.Sound = new MicState { Other = "Microphone (Realtek Audio)" }; });
+        shot("line-bluetooth", delegate(Widget w) { w.View = 0; w.Wireless = true; w.Sound = speaking; });
         shot("line-ready", delegate(Widget w) { w.View = 0; });
         shot("line-listening", delegate(Widget w) { w.View = 0; w.Sound = speaking; });
     }

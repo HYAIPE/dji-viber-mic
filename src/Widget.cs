@@ -41,12 +41,16 @@ partial class Widget : Window
     readonly Receiver receiver;
     readonly Mic mic = new Mic();
     readonly PowerButton power = new PowerButton(Now);
+    readonly Bluetooth bluetooth = new Bluetooth(Now);
+    volatile bool useBluetooth = true;
     readonly Shortcut[] shortcuts = Defaults.Select(Shortcut.Parse).ToArray();
     volatile bool paused, sending, stopping, stopAfterEnter = true;
     volatile bool hookFailed;
 
     // What the widget shows. Set directly by the tests.
-    internal bool Attached;
+    internal bool Attached;          // the buttons can be read, through the receiver or over Bluetooth
+    internal bool Wireless;          // over Bluetooth
+    internal string Missing = "mic not connected"; // what to say when they cannot
     internal MicState Sound = new MicState { Present = true };
     internal bool PowerReady;        // the power button can be read
     internal bool Sending;           // waiting for the last words before Enter
@@ -126,13 +130,22 @@ partial class Widget : Window
         hook.Failed = delegate { hookFailed = true; guard.SetActive(false); Interlocked.Increment(ref generation); Show(delegate { }); };
         hookFailed = !hook.Start();
         receiver.Pressed = delegate { if (!paused) Press(); };
-        receiver.Changed = delegate { lock (actions) { Cancel(); guard.SetActive(receiver.Attached && !paused && !hookFailed); } Show(delegate { Attached = receiver.Attached; }); };
+        receiver.Changed = delegate { lock (actions) { Cancel(); guard.SetActive(receiver.Attached && !paused && !hookFailed); } ShowLink(); };
         hook.Enter = AfterEnter;
         power.Pressed = SendNow;
-        power.Changed = delegate { lock (actions) Cancel(); Show(delegate { PowerReady = power.Ready; }); };
+        power.Changed = delegate { lock (actions) Cancel(); ShowLink(); };
         power.Warning = delegate(string warning) { lock (actions) Cancel(); Say(warning); };
+        bluetooth.Pressed = receiver.Pressed;
+        bluetooth.Power = delegate { SendNow(); }; // noise cancelling stays switched, since nothing is sent to the mic
+        bluetooth.Changed = delegate { lock (actions) Cancel(); mic.Cabled = bluetooth.Ready; ShowLink(); };
+        bluetooth.Wanted = delegate { return useBluetooth; }; // also with a receiver, since a mic that is connected here is not connected there
+        // From the tap on, since it takes a moment until Windows is seen listening.
+        bluetooth.Speaking = delegate { return !paused && (mic.State.Listener != null || Now() - Interlocked.Read(ref toggled) < 3000); };
+        mic.Wireless = delegate { return bluetooth.Peak; };
+        ShowLink();
         receiver.Start();
         power.Start();
+        bluetooth.Start();
         mic.Start();
 
         SourceInitialized += delegate { StayOutOfTheWay(); WatchFocus(); };
@@ -148,6 +161,16 @@ partial class Widget : Window
     }
 
     void Show(Action change) { Dispatcher.BeginInvoke(DispatcherPriority.Render, new Action(delegate { change(); Draw(); })); }
+    void ShowLink()
+    {
+        Show(delegate
+        {
+            Wireless = bluetooth.Ready;
+            Attached = receiver.Attached || Wireless;
+            PowerReady = power.Ready || Wireless;
+            Missing = bluetooth.Silent && useBluetooth ? "used as a headset" : "mic not connected";
+        });
+    }
     void Flash(int i) { Show(delegate { Done = i; doneUntil = DateTime.UtcNow.AddSeconds(0.7); Message = null; }); }
     void Say(string text) { Show(delegate { Message = text; messageUntil = DateTime.UtcNow.AddSeconds(2.5); }); }
 
@@ -217,7 +240,8 @@ partial class Widget : Window
     {
         color = Red;
         if (hookFailed) return "restart the widget";
-        if (!Attached) return "receiver not found";
+        if (!Attached) return Missing;
+        if (Wireless && !Sound.Present) return "needs VB-CABLE";
         if (SettingsBroken) return "check widget.json";
         color = Yellow;
         if (paused) return "paused";
@@ -248,8 +272,9 @@ partial class Widget : Window
             ToolTip = "Click to start or stop " + shortcuts[0].Meaning, // see OnPress
         };
         var name = Text("dji mic", FontWeights.Bold, Brushes.White);
-        name.Margin = new Thickness(0, 0, 10, 0);
+        name.Margin = new Thickness(0, 0, 7, 0);
         header.Children.Add(name);
+        header.Children.Add(LinkIcon());
         header.Children.Add(color == Blue ? Spinner() : new Border { Width = 8, Height = 8, Background = color, Margin = new Thickness(0, 0, 7, 0) });
         header.Children.Add(Text(status, FontWeights.Normal, color));
         content.Children.Add(header);
@@ -268,11 +293,25 @@ partial class Widget : Window
             note.TextTrimming = TextTrimming.CharacterEllipsis;
             note.MaxWidth = 222;
             note.HorizontalAlignment = HorizontalAlignment.Left;
-            var link = new StackPanel { Tag = "sound", Background = Brushes.Transparent, Cursor = Cursors.Hand, ToolTip = "Windows listens to " + Sound.Other + ".\nClick to choose the DJI mic (Wireless Mic Rx) as input" };
+            var link = new StackPanel { Tag = "sound", Background = Brushes.Transparent, Cursor = Cursors.Hand, ToolTip = "Windows listens to " + Sound.Other + ".\nClick to choose " + (Wireless ? "CABLE Output" : "the DJI mic (Wireless Mic Rx)") + " as input" };
             link.Margin = line ? new Thickness(12, 0, 0, 0) : new Thickness(0, 7, 0, 0);
             link.Children.Add(note);
             content.Children.Add(link);
         }
+    }
+
+    // How the mic is connected: the Bluetooth sign, or the receiver with its plug. Faint while it is not.
+    UIElement LinkIcon()
+    {
+        var icon = new System.Windows.Shapes.Path
+        {
+            Data = Geometry.Parse(Wireless ? "M0.5,3 L6,8.2 L3.2,10.8 L3.2,0.2 L6,2.8 L0.5,8" : "M0.5,3.5 L7.5,3.5 L7.5,10.5 L0.5,10.5 Z M2.5,3.5 L2.5,0.5 L5.5,0.5 L5.5,3.5 M2.7,7 L5.3,7"),
+            Stroke = White(Attached ? (byte)0xE0 : (byte)0x50), StrokeThickness = 1.1, StrokeLineJoin = PenLineJoin.Round, StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round,
+            VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 9, 0),
+            ToolTip = !Attached ? "Plug in the receiver, or connect the mic over Bluetooth" : Wireless ? "Connected over Bluetooth" : "Connected through the receiver",
+        };
+        System.Windows.Automation.AutomationProperties.SetName(icon, !Attached ? "no connection" : Wireless ? "Bluetooth" : "receiver");
+        return icon;
     }
 
     // For the tests and the README: draws the widget on a dark background without showing it.
@@ -469,6 +508,7 @@ partial class Widget : Window
         });
         var button = add(menu, "Power button presses Enter", TogglePower);
         var confirm = add(menu, "Confirm power with mic button", delegate { lock (actions) { confirmPower = !confirmPower; Cancel(); } SaveSettings(); });
+        var wireless = add(menu, "Use Bluetooth", delegate { useBluetooth = !useBluetooth; lock (actions) Cancel(); SaveSettings(); ShowLink(); });
         var stop = add(menu, "Mic off after Enter", delegate { stopAfterEnter = !stopAfterEnter; SaveSettings(); });
         var change = add(menu, "Change keys", null);
         for (int i = 0; i < Actions.Length; i++) { int n = i; add(change, Actions[n], delegate { Dispatcher.BeginInvoke(new Action(delegate { Change(n); })); }); }
@@ -486,10 +526,11 @@ partial class Widget : Window
         {
             lock (actions) Cancel();
             confirm.IsChecked = confirmPower;
+            wireless.IsChecked = useBluetooth;
             pause.IsChecked = paused;
             stop.IsChecked = stopAfterEnter;
             button.IsChecked = PowerReady;
-            button.IsEnabled = Attached;
+            button.IsEnabled = Attached && !Wireless; // Bluetooth needs no driver for it
             startup.IsChecked = File.Exists(StartupLink);
             for (int i = 0; i < 2; i++) ((MenuItem)view.Items[i]).IsChecked = View == i;
             for (int i = 0; i < Tints.Length; i++) ((MenuItem)glass.Items[i]).IsChecked = tintLevel == i;
@@ -623,6 +664,7 @@ partial class Widget : Window
                 else allowedApps = apps.Cast<string>().Select(ProcessName).ToArray();
             }
             confirmPower = (bool)get("confirmPower", confirmPower);
+            useBluetooth = (bool)get("bluetooth", useBluetooth);
             var keys = ((System.Collections.IEnumerable)get("keys", Defaults)).Cast<string>().ToArray();
             for (int i = 0; i < Math.Min(keys.Length, shortcuts.Length); i++) shortcuts[i] = Shortcut.Parse(keys[i]) ?? shortcuts[i];
             paused = (bool)get("paused", paused);
@@ -658,7 +700,7 @@ partial class Widget : Window
                 Directory.CreateDirectory(DataDir);
                 string json = new JavaScriptSerializer().Serialize(new
                 {
-                    keys = shortcuts.Select(x => x.ToString()).ToArray(), allowedApps = allowedApps, confirmPower = confirmPower, paused = paused, stop = stopAfterEnter, view = View, tint = tintLevel,
+                    keys = shortcuts.Select(x => x.ToString()).ToArray(), allowedApps = allowedApps, confirmPower = confirmPower, bluetooth = useBluetooth, paused = paused, stop = stopAfterEnter, view = View, tint = tintLevel,
                     left = anchorX, top = anchorY, right = anchorRight, bottom = anchorBottom,
                 });
                 string temporary = SettingsFile + "." + Guid.NewGuid().ToString("N") + ".tmp";
