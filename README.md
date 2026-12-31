@@ -20,16 +20,18 @@ There is no finished release yet. This is an alpha: the logic is tested without 
 
 | Gesture | Default action |
 | --- | --- |
-| Tap the link/mic button | Send Win+H to start or stop dictation. This arms one power action in the same target, until two minutes after the dictation ends. |
-| Tap power after dictating | A noise-cancellation change requests confirmation. Tap the **mic button within four seconds** to confirm. If you miss that, tap power again. |
+| Tap the link/mic button and talk | Start dictation with Win+H. Another tap stops it, but you can leave that to the power button. |
+| Tap power | Stop dictation, wait for the last words and press Enter in the text box you dictated into. Works once per dictation, until two minutes after it ends. |
 | Tap mic while the widget shows **sending** | Cancel the pending shortcut. Manual Enter, pausing and detected focus or connection changes also invalidate the action. |
 | Click the widget's Enter row | Request the configured shortcut directly for the focused target. |
 
 **Power button presses Enter** sets up the receiver's status channel. Only the unbound `MI_06` interface is eligible for automatic setup. The dialog shows the device instance and asks for administrator permission. Standard audio and the mic button use separate interfaces. The same menu recovers a recorded installation. Earlier installations without a recovery record need manual review. See the [driver and recovery guide](docs/TROUBLESHOOTING.md).
 
-The default confirmation is keyboard-free. Turning off **Confirm power with mic button** opts into single-tap sending while armed. An external noise-cancellation change can then request a send. Power taps that the widget uses are followed by switching noise cancelling back. Unarmed power taps retain their normal noise-cancellation effect. Pause before using DJI configuration software. Mixed transmitter states cannot be restored with the broadcast command. The utility checks transfer completion and subsequent status when attempting restoration.
+Power sends without asking. The widget only sees that noise cancelling changed, so an accidental tap or another program that changes it can also send, for up to two minutes after a dictation and only while the same text box has the focus. To be asked first, turn on **Confirm power with mic button** in the menu. Power then shows **mic button to confirm**, and a tap of the mic button within four seconds sends. If you miss that, tap power again.
 
-**Change keys** sets either shortcut. **Mic off after Enter** uses the observed Windows voice-typing session. The widget can display another application's microphone use, but cannot determine whether its transcription finished. A shortcut accepted by Windows can insert a newline, submit, or be ignored depending on the app. Chromium, Electron and terminal panes may share a native focus handle. Recheck the text before confirming. Windows drops keys meant for a program that runs as administrator, so the widget says so instead of sending. An optional process allowlist is described in [troubleshooting](docs/TROUBLESHOOTING.md).
+Power taps that the widget uses are followed by switching noise cancelling back. Unarmed power taps retain their normal noise-cancellation effect. Pause before using DJI configuration software. Mixed transmitter states cannot be restored with the broadcast command. The utility checks transfer completion and subsequent status when attempting restoration.
+
+**Change keys** sets either shortcut. **Mic off after Enter** uses the observed Windows voice-typing session. The widget can display another application's microphone use, but cannot determine whether its transcription finished. A shortcut accepted by Windows can insert a newline, submit, or be ignored depending on the app. Chromium, Electron and terminal panes may share a native focus handle. Check the text before you tap power. Windows drops keys meant for a program that runs as administrator, so the widget says so instead of sending. An optional process allowlist is described in [troubleshooting](docs/TROUBLESHOOTING.md).
 
 Drag the widget to move it. Double-click an empty area to switch compact and expanded views. The menu controls glass opacity, pause and optional startup. Green indicates ready, blue indicates activity, yellow calls for attention and red indicates an error.
 

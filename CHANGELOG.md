@@ -2,7 +2,8 @@
 
 ## 1.0.0-alpha.1 (unreleased)
 
-- Require an armed target and, by default, a separate mic-button confirmation for physical submission.
+- Send with one power tap, only into the text box from the last dictation. A mic-button confirmation is optional. Settings saved by an earlier build keep their choice.
+- Accept a confirmation that the receiver reports before the power tap, and never let one that comes shortly too late turn the microphone on.
 - Invalidate pending work on pause, observed focus change, manual Enter and receiver changes. Guard delayed dictation-stop shortcuts.
 - Preserve unknown driver bindings, journal new unbound-interface installations, verify install and rollback state and report incomplete recovery.
 - Check USB writes and observed restoration. Avoid broadcasting a restore when the previous transmitter states differ.

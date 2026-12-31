@@ -4,15 +4,15 @@
 
 ## Proposed release description
 
-DJI Viber Mic for Windows lets a first-generation DJI Mic Mini USB receiver control dictation and submission in a focused text interface. This alpha adds a keyboard-free confirmation gesture, focus and reconnection guards, conservative WinUSB setup and journaled recovery. It preserves the compact native widget, configurable shortcuts, level meter and optional startup.
+DJI Viber Mic for Windows lets a first-generation DJI Mic Mini USB receiver control dictation and submission in a focused text interface. This alpha adds an optional keyboard-free confirmation gesture, focus and reconnection guards, conservative WinUSB setup and journaled recovery. It preserves the compact native widget, configurable shortcuts, level meter and optional startup.
 
-Tap the mic button to dictate. Tap power, then tap mic within four seconds to confirm the configured shortcut. Windows voice typing uses Microsoft's online speech service. The widget observes local status and has no transcription or recording client. Try the alpha in a blank document. Direct Bluetooth and other receiver models are outside V1 support.
+Tap the mic button to dictate. Tap power to send the configured shortcut, Enter by default. To be asked first, turn on **Confirm power with mic button**. Windows voice typing uses Microsoft's online speech service. The widget observes local status and has no transcription or recording client. Try the alpha in a blank document. Direct Bluetooth and other receiver models are outside V1 support.
 
 ## Evidence and checklist
 
 - [x] Reviewed source at `a9e904e` and made incremental commits on a dedicated local branch. [Technical audit](AUDIT.md)
 - [x] Baseline built. Seventy-seven safe baseline checks passed. The original live-injection test was omitted in isolation.
-- [x] Candidate built with the native framework compiler on Windows x64 with warnings as errors. **195 hardware-free checks passed, zero failed.** Coverage includes simulated dictations from the first tap to Enter, the confirmation prompt, pausing, unreadable settings, duplicate gestures, target cancellation, partial writes, partial keyboard insertion, mixed transmitters, settings, recovery policy and delayed dictation transitions.
+- [x] Candidate built with the native framework compiler on Windows x64 with warnings as errors. **225 hardware-free checks passed, zero failed.** Coverage includes simulated dictations from the first tap to Enter, one-tap sending, the optional confirmation, pausing, unreadable settings, duplicate gestures, target cancellation, partial writes, partial keyboard insertion, mixed transmitters, settings, recovery policy and delayed dictation transitions.
 - [x] Verified exact receiver identifiers, current Microsoft WinUSB binding and widget GUID on a connected receiver using read-only queries.
 - [x] Reviewed MIT and BSD terms, notices, artwork provenance and independent-project wording. [Notices](../THIRD-PARTY-NOTICES.md)
 - [x] Ran local packaging, extracted the ZIP, checked the executable against the fresh build and generated the checksum sidecar.
@@ -33,7 +33,7 @@ Run `powershell -NoProfile -ExecutionPolicy Bypass -File src/package.ps1` to cre
 | --- | --- |
 | Application and build | `src/Actions.cs` (new), `src/Driver.cs`, `src/Keys.cs`, `src/Mic.cs`, `src/Power.cs`, `src/Receiver.cs`, `src/Send.cs`, `src/Stop.cs`, `src/Widget.cs`, `src/build.ps1`, `src/package.ps1` (new) |
 | Regression and experimental tools | `test/Tests.cs`, `experiments/bluetooth/Probe.ps1` (new) |
-| Artwork | `docs/widget.png`, with the confirmation step |
+| Artwork | `docs/widget.png` |
 | Project and notices | `.gitignore`, `README.md`, `CHANGELOG.md`, `CONTRIBUTING.md`, `ROADMAP.md`, `SECURITY.md`, `THIRD-PARTY-NOTICES.md` |
 | Technical documentation | `docs/AUDIT.md`, `docs/BLUETOOTH.md`, `docs/HARDWARE-COMPATIBILITY.md`, `docs/RELEASE.md`, `docs/TESTING.md`, `docs/TROUBLESHOOTING.md` |
 | GitHub | `.github/workflows/windows.yml`, `.github/ISSUE_TEMPLATE/bug.md`, `.github/ISSUE_TEMPLATE/feature.md`, `.github/ISSUE_TEMPLATE/hardware.md`, `.github/ISSUE_TEMPLATE/installation.md` |

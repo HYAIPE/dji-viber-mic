@@ -30,7 +30,7 @@ Fresh native build in a temporary directory. 77 checks passed and zero failed wi
 
 | Baseline priority | Implemented change | Remaining verification or limitation |
 | --- | --- | --- |
-| P0 unintended submission | One-shot, two-minute dictation arm bound to a captured target. Default four-second independent HID confirmation. The prompt shows for as long as the confirmation is accepted. Optional process allowlist, which blocks sending when it cannot be read. Reject ambiguous receivers, DJI-named targets, stale Windows sessions and duplicate events. | External NC and physical NC share a status signal. Disabling confirmation accepts this ambiguity. Browser-hosted configurators cannot be identified from process name alone. |
+| P0 unintended submission | One-shot, two-minute dictation arm bound to a captured target. Optional four-second independent HID confirmation, off by default since December 31, 2026. The prompt shows for as long as the confirmation is accepted. Optional process allowlist, which blocks sending when it cannot be read. Reject ambiguous receivers, DJI-named targets, stale Windows sessions and duplicate events. | External NC and physical NC share a status signal. Without confirmation this ambiguity is accepted: such a change can send while the target is armed and in front. Browser-hosted configurators cannot be identified from process name alone. |
 | P0 focus and overlapping actions | Per-action generation, mutual exclusion, WinEvent foreground/focus observation, periodic and final validation of HWND, focus, thread and process. Release pending state in finally. A manual Enter invalidates the generation without waiting in the keyboard hook. | WinEvent delivery is asynchronous and SendInput has no atomic target binding. Focus can change in the final OS interval. Browser fields and terminal panes can share a handle. Physical acceptance remains open. |
 | P0 driver state | Restrict setup to one exact enumerated MI_06 instance with matching hardware property, originally unbound and with no prior GUID assignment. Preserve custom bindings by refusing them. Serialize elevated operations, persist the original state before mutation, verify inbox INF, service and GUID. Independently re-enumerate and verify recovery before clearing the journal. | Existing installations without history require manual review. Unplug, interrupted removal, UAC and restart paths need a sacrificial host. The read-only local inspection confirmed the active binding and an absent recovery journal. |
 | P1 transmitter state | Baseline on membership change, pause and reconnect. Reject mixed originals before broadcast. Check write length and BOOL result. Compare later status for the same set. | Readback observes state, not authorship. Disconnect or timeout leaves restoration uncertain. Physical single- and dual-TX testing remains open. |
@@ -60,6 +60,18 @@ Source, history, repository settings and the installed copy were read again at `
 | The workflow used actions for a retired Node.js version. | Current versions, pinned by commit. |
 
 Each of the changed rules that can be tested without hardware was broken again on purpose. The suite failed every time, and only in the matching checks. The console and integrity checks were run against real windows and programs on this computer. Nothing here was tried with a transmitter in hand.
+
+## Change after use, December 31, 2026
+
+The maintainer used the build of `4e16973` with a transmitter and reported that the microphone sometimes came back on instead of sending. Simulated dictations showed why. With confirmation on, the mic button means two things, and the moment decides which.
+
+| Finding at `4e16973` | Change |
+| --- | --- |
+| The receiver reports the mic button at once, but a power tap only by its effect on noise cancelling. A quick confirmation arrived first and turned voice typing on. | A mic tap that resumes voice typing in the same text box less than a second before the power tap counts as the confirmation. Voice typing is turned off again, then the shortcut is sent. |
+| A confirmation just after the four seconds turned voice typing on. | For two more seconds, one such tap only says to tap power again. It can still turn a running dictation off. |
+| Confirming every message was confusing in daily use. | Power sends directly. Confirmation is an option in the menu. |
+
+Sending directly is less strict than the original remediation. The target, time, focus, receiver and allowlist checks still apply to every power tap. The delay between a power tap and its report has not been measured, so one second is an estimate. The maintainer then used the changed build with a transmitter, with confirmation off, and reported that it works well. No app, firmware or counts were recorded.
 
 ## Performance evidence
 
